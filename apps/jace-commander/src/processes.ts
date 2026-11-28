@@ -7,6 +7,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,10 +22,38 @@ const KILL_GRACE_MS = 1000;
 const QUIET_MS = 150;
 const DENIED_BASE = new Set(['sh','bash','dash','zsh','ksh','mksh','ash','fish','csh','tcsh','rbash','sudo','su','doas','pkexec','env','busybox']);
 const EXTRA_ENV = new Set(['LANG','LC_ALL','LC_CTYPE','TZ','TERM','COLORTERM','NO_COLOR','FORCE_COLOR']);
-interface Stream { data: Buffer; start: number; end: number }
+/**
+ * One stream's retained tail. Offsets count decoded UTF-16 code units, matching
+ * the published read_process_output contract; a multibyte character split across
+ * chunks is held by the decoder until it completes.
+ */
+class OutputBuffer {
+  private text = '';
+  private base = 0;
+  private readonly decoder = new StringDecoder('utf8');
+  write(chunk: Buffer): void { this.append(this.decoder.write(chunk)); }
+  finish(): void { this.append(this.decoder.end()); }
+  get start(): number { return this.base; }
+  get end(): number { return this.base + this.text.length; }
+  read(from: number): { text: string; offset: number; nextOffset: number; skipped: number } {
+    const offset = Math.min(Math.max(from, this.base), this.end);
+    return { text: this.text.slice(offset - this.base), offset, nextOffset: this.end, skipped: Math.max(0, this.base - from) };
+  }
+  private append(piece: string): void {
+    this.text += piece;
+    if (this.text.length > MAX_OUTPUT) {
+      let drop = this.text.length - MAX_OUTPUT;
+      // Never leave a lone low surrogate at the head: the cut would split an astral character.
+      if (isLowSurrogate(this.text.charCodeAt(drop))) drop += 1;
+      this.text = this.text.slice(drop);
+      this.base += drop;
+    }
+  }
+}
+function isLowSurrogate(code: number): boolean { return code >= 0xdc00 && code <= 0xdfff; }
 interface Session {
   sessionId: string; pid: number; argv: string[]; cwd: string; owner: string;
-  stdout: Stream; stderr: Stream; exitCode: number | null; signal: string | null;
+  stdout: OutputBuffer; stderr: OutputBuffer; exitCode: number | null; signal: string | null;
   done: boolean; child: ChildProcess; timer: NodeJS.Timeout;
   /** Host PID and start time of the sandbox PID-namespace init (bubblewrap --info-fd). */
   sandboxPid?: number; sandboxStart?: string;
@@ -45,12 +74,6 @@ function integer(value: unknown, fallback: number, max: number, min = 1): number
   const n = value === undefined ? fallback : value;
   if (typeof n !== 'number' || !Number.isInteger(n) || n < min || n > max) invalid('invalid process bound');
   return n;
-}
-function append(stream: Stream, chunk: Buffer): void {
-  stream.end += chunk.length;
-  stream.data = Buffer.concat([stream.data, chunk]);
-  if (stream.data.length > MAX_OUTPUT) stream.data = stream.data.subarray(stream.data.length - MAX_OUTPUT);
-  stream.start = stream.end - stream.data.length;
 }
 function executable(value: string, shell = false, shells: readonly string[] = ['/bin/bash']): string {
   if (!path.isAbsolute(value) || value.includes('\0')) invalid('executable must be an absolute path');
@@ -112,12 +135,11 @@ export function createProcessRegistry(options: { shells?: readonly string[] } = 
     }
     const child = spawn(sandboxed[0]!,sandboxed.slice(1),{cwd,env:workloadEnv,shell:false,stdio:isolated?['pipe','pipe','pipe','pipe']:'pipe',detached:true});
     if (!child.pid) { child.on('error',()=>{}); throw new IntegrationError('start_failed','process did not start'); }
-    const stream = (): Stream => ({data:Buffer.alloc(0),start:0,end:0});
     const s: Session = {sessionId:'proc_'+randomBytes(16).toString('hex'),pid:child.pid,argv,cwd,owner:owner ?? 'stdio',
-      stdout:stream(),stderr:stream(),exitCode:null,signal:null,done:false,child,
+      stdout:new OutputBuffer(),stderr:new OutputBuffer(),exitCode:null,signal:null,done:false,child,
       timer:setTimeout(()=>terminate(s),timeoutMs)};
-    child.stdout!.on('data',(chunk: Buffer)=>append(s.stdout,chunk));
-    child.stderr!.on('data',(chunk: Buffer)=>append(s.stderr,chunk));
+    child.stdout!.on('data',(chunk: Buffer)=>s.stdout.write(chunk));
+    child.stderr!.on('data',(chunk: Buffer)=>s.stderr.write(chunk));
     child.stdin!.on('error',()=>{});
     if (isolated) {
       let info='';
@@ -133,20 +155,20 @@ export function createProcessRegistry(options: { shells?: readonly string[] } = 
     // The moment bubblewrap itself exits, take down its whole PID namespace:
     // a workload must never survive (or keep running unobserved after) its session.
     child.on('exit',()=>{killSandboxNamespace(s.sandboxPid,s.sandboxStart);});
-    child.on('close',(code,signal)=>{killSandboxNamespace(s.sandboxPid,s.sandboxStart); try { process.kill(-s.pid,'SIGKILL'); } catch { /* group already gone */ } s.done=true;s.exitCode=code;s.signal=signal;clearTimeout(s.timer);});
+    child.on('close',(code,signal)=>{s.stdout.finish();s.stderr.finish();killSandboxNamespace(s.sandboxPid,s.sandboxStart); try { process.kill(-s.pid,'SIGKILL'); } catch { /* group already gone */ } s.done=true;s.exitCode=code;s.signal=signal;clearTimeout(s.timer);});
     sessions.set(s.sessionId,s);
     return s;
   }
   function output(args: Record<string,unknown>,owner?: string): Record<string,unknown> {
     const s=find(args.sessionId,owner);
-    const a=integer(args.stdoutOffset ?? args.offset,0,Number.MAX_SAFE_INTEGER,0);
-    const b=integer(args.stderrOffset ?? args.offset,0,Number.MAX_SAFE_INTEGER,0);
+    const out=s.stdout.read(integer(args.stdoutOffset ?? args.offset,0,Number.MAX_SAFE_INTEGER,0));
+    const err=s.stderr.read(integer(args.stderrOffset ?? args.offset,0,Number.MAX_SAFE_INTEGER,0));
     return {sessionId:s.sessionId,pid:s.pid,exitCode:s.exitCode,signal:s.signal,running:!s.done,
-      stdout:s.stdout.data.subarray(Math.max(0,a-s.stdout.start)).toString('utf8'),
-      stderr:s.stderr.data.subarray(Math.max(0,b-s.stderr.start)).toString('utf8'),
-      stdoutStartOffset:s.stdout.start,stderrStartOffset:s.stderr.start,
-      nextStdoutOffset:s.stdout.end,nextStderrOffset:s.stderr.end,
-      truncated:a<s.stdout.start || b<s.stderr.start};
+      stdout:out.text,stdoutOffset:out.offset,stdoutNextOffset:out.nextOffset,stdoutSkipped:out.skipped,
+      stderr:err.text,stderrOffset:err.offset,stderrNextOffset:err.nextOffset,stderrSkipped:err.skipped,
+      // nextStdoutOffset / nextStderrOffset are deprecated aliases kept for existing callers; they equal the canonical fields.
+      nextStdoutOffset:out.nextOffset,nextStderrOffset:err.nextOffset,
+      truncated:out.skipped>0||err.skipped>0};
   }
   async function read(args: Record<string,unknown>,owner?: string): Promise<Record<string,unknown>> {
     const s=find(args.sessionId,owner);

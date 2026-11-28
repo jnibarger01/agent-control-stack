@@ -265,5 +265,14 @@ await test('start and list replies omit argv too, so no reply carries arguments'
   await waitForExit(started.sessionId);
 });
 
+// Cross-runtime contract vector: the app runtime asserts the same numbers in apps/jace-commander/test/output-contract.test.mjs.
+await test('cross-runtime contract: an astral character is two UTF-16 units and skipped counts are published', async () => {
+  const started = registry.start({ argv: [exe('printf'), '%b', '\\360\\237\\230\\200'], cwd: tmp, timeoutMs: 60_000 }, policy);
+  const ended = await waitForExit(started.sessionId);
+  assert.equal(ended.stdout, '\u{1F600}');
+  assert.equal(ended.stdoutNextOffset, 2, 'UTF-16 code units, not bytes');
+  assert.equal(ended.stdoutSkipped, 0);
+});
+
 console.log(`output: ${passed} passed`);
 fs.rmSync(tmp, { recursive: true, force: true });
