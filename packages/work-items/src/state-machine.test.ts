@@ -1012,7 +1012,8 @@ describe("work item state machine", () => {
         { version: 77, name: "jace_mem_capability_issuances", filename: "077_jace_mem_capability_issuances.sql" },
         { version: 78, name: "jc_native_gui_tools", filename: "078_jc_native_gui_tools.sql" },
         { version: 84, name: "jc_herdr_readonly_tools", filename: "084_jc_herdr_readonly_tools.sql" },
-        { version: 85, name: "jc_herdr_agent_tools", filename: "085_jc_herdr_agent_tools.sql" }
+        { version: 85, name: "jc_herdr_agent_tools", filename: "085_jc_herdr_agent_tools.sql" },
+        { version: 86, name: "jc_herdr_approval_issuances", filename: "086_jc_herdr_approval_issuances.sql" }
       ]);
       expect(store.listActors()).toEqual(
         expect.arrayContaining([expect.objectContaining({ id: "actor_system_bootstrap", actorType: "SYSTEM" })])

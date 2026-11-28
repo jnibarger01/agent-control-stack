@@ -395,6 +395,25 @@ describe("POST /jc/capability/issue: every approval-gated tool (B2 self-approval
       git_push: {
         args: { repo: ws, remote: "origin", branch: "main", expectedHead: head },
         fields: { repo: ws, remote: "origin", branch: "main", expectedHead: head }
+      },
+      herdr_prompt: {
+        args: { terminal: "t1", text: "continue", wait: true },
+        fields: {
+          terminal: "t1",
+          inputBytes: 8,
+          inputSha256: "e256ee8e7aff6957a781d8328f0f68e26996564c81fa458da59fbca2305138ad",
+          wait: true
+        }
+      },
+      herdr_orchestrate: {
+        args: { task: "review the diff", agent: "pi", model: "openai/gpt-5", cwd: ws },
+        fields: {
+          agent: "pi",
+          model: "openai/gpt-5",
+          taskBytes: 15,
+          taskSha256: "8af10fb382daed707a8c8400787f0720133afd068aeb06bf336baa76f2cb8f41",
+          cwd: ws
+        }
       }
     };
   };
@@ -405,8 +424,8 @@ describe("POST /jc/capability/issue: every approval-gated tool (B2 self-approval
     return [dir];
   };
 
-  it("the gated list is the manifest's (16 tools) and every one has fixtures", () => {
-    expect(GATED).toHaveLength(16);
+  it("the gated list is the manifest's (18 tools) and every one has fixtures", () => {
+    expect(GATED).toHaveLength(18);
     const fixtures = argsFor("/tmp/x");
     for (const tool of GATED) expect(fixtures[tool], tool).toBeDefined();
   });
