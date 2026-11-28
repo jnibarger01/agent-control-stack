@@ -9,7 +9,7 @@
 //! terminates the workload and is reported so ACS can classify the attempt as
 //! unknown.
 
-use nix::fcntl::{fcntl, FcntlArg, FdFlag};
+use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use std::fs::read_dir;
 use std::{
     collections::BTreeMap,
@@ -354,7 +354,11 @@ pub(crate) fn validate(request: &Request) -> Result<(), &'static str> {
 fn seal_inherited_descriptors() {
     if let Ok(entries) = read_dir("/proc/self/fd") {
         for entry in entries.flatten() {
-            if let Ok(fd) = entry.file_name().to_string_lossy().parse::<std::os::fd::RawFd>() {
+            if let Ok(fd) = entry
+                .file_name()
+                .to_string_lossy()
+                .parse::<std::os::fd::RawFd>()
+            {
                 if fd > 2 {
                     let _ = fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC));
                 }
