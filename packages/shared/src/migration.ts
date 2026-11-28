@@ -155,7 +155,8 @@ const migrationFiles = [
   { version: 76, name: "jace_commander_native_tools", filename: "076_jace_commander_native_tools.sql" },
   { version: 77, name: "jace_mem_capability_issuances", filename: "077_jace_mem_capability_issuances.sql" },
   { version: 78, name: "jc_native_gui_tools", filename: "078_jc_native_gui_tools.sql" },
-  { version: 84, name: "jc_herdr_readonly_tools", filename: "084_jc_herdr_readonly_tools.sql" }
+  { version: 84, name: "jc_herdr_readonly_tools", filename: "084_jc_herdr_readonly_tools.sql" },
+  { version: 85, name: "jc_herdr_agent_tools", filename: "085_jc_herdr_agent_tools.sql" }
 ] as const;
 
 export function controlPlaneMigrations(): ControlPlaneMigration[] {

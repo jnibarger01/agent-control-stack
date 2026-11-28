@@ -24,7 +24,7 @@ export interface JcManifest {
 
 export const JC_MANIFEST: JcManifest = {
   "version": "acs.jc.v1",
-  "manifestHash": "6d69e7288434f83c5bc2f07940889bf188290d7efed0d0daccec4dbace1a2d3e",
+  "manifestHash": "6a5bbffe95ce487a51a467785f82dfa34476fcd8a460bd3f647c69121326a074",
   "scopes": [
     "fs.read",
     "fs.write",
@@ -730,6 +730,109 @@ export const JC_MANIFEST: JcManifest = {
       "risk": "low",
       "requiresApproval": false,
       "group": "gui",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_orchestrate",
+      "description": "Start a bounded coding-agent terminal through herdr-core with a task prompt. This creates a persistent process.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Task prompt handed to the agent"
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "gemini",
+              "opencode",
+              "hermes"
+            ],
+            "description": "Allowlisted coding agent"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "description": "Unique live terminal name"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Absolute working directory"
+          },
+          "parent": {
+            "type": "string",
+            "description": "Parent terminal address"
+          },
+          "noParent": {
+            "type": "boolean",
+            "description": "Start without a parent terminal"
+          },
+          "outliveParent": {
+            "type": "boolean",
+            "description": "Keep running after the parent exits"
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_prompt",
+      "description": "Send a prompt to one herdr-core agent terminal and press Enter; optionally wait for that turn. This mutates a live session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal address or machine/terminal address"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Prompt text pasted to the terminal"
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait for the turn this prompt starts"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 600000,
+            "description": "Wait timeout in milliseconds"
+          }
+        },
+        "required": [
+          "terminal",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
       "pathArguments": [],
       "cliCommands": []
     },

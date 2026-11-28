@@ -2,7 +2,7 @@
 /**
  * ADR 0026 parity gate. A golden matrix, derived from the manifest and NOT from
  * the provider/authorizer code under change, that pins today's behavior for the
- * `managed` and `standalone` presets across all 39 tools. Every rollout slice
+ * `managed` and `standalone` presets across all 41 tools. Every rollout slice
  * must keep this file green: new authorizers may add rows, never change these.
  */
 import assert from 'node:assert/strict';
@@ -57,11 +57,11 @@ const standaloneRefused = names.filter((name) => !standaloneAllowed.includes(nam
 const managed = await connect('managed');
 const standalone = await connect('standalone');
 
-await test('golden: 39 tools, 24 standalone-allowed, 15 refused (Herdr is capability-only)', () => {
-  assert.equal(names.length, 39);
+await test('golden: 41 tools, 24 standalone-allowed, 17 refused (Herdr is capability-only)', () => {
+  assert.equal(names.length, 41);
   assert.equal(standaloneAllowed.length, 24);
-  assert.equal(standaloneRefused.length, 15);
-  for (const name of ['herdr_status', 'herdr_terminals', 'herdr_read']) assert.ok(standaloneRefused.includes(name), name);
+  assert.equal(standaloneRefused.length, 17);
+  for (const name of ['herdr_status', 'herdr_terminals', 'herdr_read', 'herdr_prompt', 'herdr_orchestrate']) assert.ok(standaloneRefused.includes(name), name);
 });
 
 await test('managed: tools/list is the whole manifest', async () => {

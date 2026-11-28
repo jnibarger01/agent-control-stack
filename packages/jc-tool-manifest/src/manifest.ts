@@ -822,6 +822,47 @@ const TOOL_ROWS: Readonly<Record<JcToolName, ToolRow>> = {
     "low",
     false,
     "read-only bounded terminal output"
+  ),
+  herdr_prompt: row(
+    "Send a prompt to one herdr-core agent terminal and press Enter; optionally wait for that turn. This mutates a live session.",
+    {
+      type: "object",
+      properties: {
+        terminal: str("Terminal address or machine/terminal address"),
+        text: { type: "string", minLength: 1, maxLength: 8000, description: "Prompt text pasted to the terminal" },
+        wait: { type: "boolean", description: "Wait for the turn this prompt starts" },
+        timeoutMs: { type: "integer", minimum: 1000, maximum: 600000, description: "Wait timeout in milliseconds" }
+      },
+      required: ["terminal", "text"],
+      additionalProperties: false
+    },
+    ["process.exec"],
+    "jc.process.exec",
+    "medium",
+    true,
+    "delivers input to a live agent terminal; approval required in strict mode"
+  ),
+  herdr_orchestrate: row(
+    "Start a bounded coding-agent terminal through herdr-core with a task prompt. This creates a persistent process.",
+    {
+      type: "object",
+      properties: {
+        task: { type: "string", minLength: 1, maxLength: 8000, description: "Task prompt handed to the agent" },
+        agent: { type: "string", enum: ["claude", "codex", "gemini", "opencode", "hermes"], description: "Allowlisted coding agent" },
+        name: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,31}$", description: "Unique live terminal name" },
+        cwd: str("Absolute working directory"),
+        parent: str("Parent terminal address"),
+        noParent: { type: "boolean", description: "Start without a parent terminal" },
+        outliveParent: { type: "boolean", description: "Keep running after the parent exits" }
+      },
+      required: ["task"],
+      additionalProperties: false
+    },
+    ["process.exec"],
+    "jc.process.exec",
+    "medium",
+    true,
+    "starts a new agent terminal; approval required in strict mode"
   )
 };
 
@@ -883,7 +924,9 @@ const TOOL_SURFACE: Readonly<Record<JcToolName, SurfaceRow>> = {
   get_config: surface("system", [], ["config"]),
   herdr_status: surface("process", [], []),
   herdr_terminals: surface("process", [], []),
-  herdr_read: surface("process", [], [])
+  herdr_read: surface("process", [], []),
+  herdr_prompt: surface("process", [], []),
+  herdr_orchestrate: surface("process", [], [])
 };
 
 function deepFreezeJson<T>(value: T): T {

@@ -539,6 +539,14 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
       const result = await herdr.read(args);
       return result.ok ? ok(result) : fail(result.error.kind, result.error.message);
     },
+    herdr_prompt: async (args) => {
+      const result = await herdr.prompt(args);
+      return result.ok ? ok(result) : fail(result.error.kind, result.error.message);
+    },
+    herdr_orchestrate: async (args) => {
+      const result = await herdr.orchestrate(args);
+      return result.ok ? ok(result) : fail(result.error.kind, result.error.message);
+    },
     git_status: async (args) => ok(await gitStatus(args, fsPolicy)),
     git_diff: async (args) => ok(await gitDiff(args, fsPolicy)),
     git_log: async (args) => ok(await gitLog(args, fsPolicy)),

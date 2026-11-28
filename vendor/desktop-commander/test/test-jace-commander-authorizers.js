@@ -33,17 +33,17 @@ const names = JC_MANIFEST.tools.map((tool) => tool.name);
 await test('managed preset resolves every tool to acs-capability; Herdr tools are never standalone/local', () => {
   const managed = createAuthorizerResolver('managed');
   assert.ok(managed.routes().every((route) => route.authorizer === 'acs-capability'));
-  assert.equal(managed.routes().length, 39);
+  assert.equal(managed.routes().length, 41);
   assert.equal(managed.usesAcs(), true);
   const standalone = createAuthorizerResolver('standalone');
   assert.equal(standalone.routes().filter((route) => route.authorizer === 'local').length, 24);
-  assert.equal(standalone.routes().filter((route) => route.authorizer === 'refused').length, 15);
+  assert.equal(standalone.routes().filter((route) => route.authorizer === 'refused').length, 17);
   assert.equal(standalone.usesAcs(), false);
   const localRoutes = createAuthorizerResolver('local').routes();
   assert.equal(localRoutes.filter((route) => route.authorizer === 'local').length, 36);
   assert.deepEqual(
     localRoutes.filter((route) => route.authorizer === 'acs-capability').map((route) => route.tool).sort(),
-    ['herdr_read', 'herdr_status', 'herdr_terminals'].sort(),
+    ['herdr_read', 'herdr_status', 'herdr_terminals', 'herdr_prompt', 'herdr_orchestrate'].sort(),
   );
 });
 

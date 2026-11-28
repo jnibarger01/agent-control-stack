@@ -85,7 +85,7 @@ export function isJcPreset(value: unknown): value is JcPreset {
  * operator authorizer table can route them to local authorization.
  */
 export const JC_CAPABILITY_ONLY_TOOLS: ReadonlySet<string> = Object.freeze(
-  new Set(['herdr_status', 'herdr_terminals', 'herdr_read']),
+  new Set(['herdr_status', 'herdr_terminals', 'herdr_read', 'herdr_prompt', 'herdr_orchestrate']),
 );
 
 export function jcRequiresAcsCapability(name: string): boolean {

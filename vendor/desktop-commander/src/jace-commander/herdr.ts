@@ -6,6 +6,24 @@ const terminalAddress = z.string().regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|[A
 const statusArgs = z.strictObject({});
 const terminalsArgs = z.strictObject({ all: z.boolean().optional() });
 const readArgs = z.strictObject({ terminal: terminalAddress, lines: z.number().int().min(0).max(2000).optional() });
+const herdrText = z.string().min(1).max(8000).refine((value) => !value.includes('\0'), 'text must not contain NUL');
+const promptArgs = z.strictObject({
+  terminal: terminalAddress,
+  text: herdrText,
+  // No defaults: apply them in the handler after validation, never to signed arguments.
+  wait: z.boolean().optional(),
+  timeoutMs: z.number().int().min(1000).max(600_000).optional()
+});
+const AGENTS = new Set(['claude', 'codex', 'gemini', 'opencode', 'hermes']);
+const orchestrateArgs = z.strictObject({
+  task: herdrText,
+  agent: z.enum(['claude', 'codex', 'gemini', 'opencode', 'hermes']).optional(),
+  name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/u).optional(),
+  cwd: z.string().min(1).max(4096).refine((value) => value.startsWith('/') && !value.includes('\0'), 'must be an absolute path').optional(),
+  parent: terminalAddress.optional(),
+  noParent: z.boolean().optional(),
+  outliveParent: z.boolean().optional()
+}).refine((args) => !(args.parent !== undefined && args.noParent === true), 'parent and noParent are mutually exclusive');
 
 type HerdrErrorKind = 'invalid_argument' | 'hc_missing' | 'core_unreachable' | 'not_found' | 'needs_target' | 'timeout' | 'hc_failed' | 'invalid_output';
 type HerdrResult = { ok: true; result?: unknown; reachable?: boolean; version?: string; terminalCount?: number | null; truncated?: boolean } | { ok: false; error: { kind: HerdrErrorKind; message: string } };
@@ -142,6 +160,36 @@ export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
       // Apply the default only after argument validation; never mutate the
       // caller's (signed) argument object.
       (value) => ['read', String(value.terminal), '--lines', String(value.lines ?? 100), '--json'],
+      true
+    ),
+    prompt: (args: unknown): Promise<HerdrResult> => invoke(
+      args,
+      promptArgs,
+      (value) => {
+        const argv = ['send', String(value.terminal), String(value.text), '--json'];
+        if (value.wait === true) {
+          argv.push('--wait');
+          if (value.timeoutMs !== undefined) argv.push('--timeout', String(Math.ceil(Number(value.timeoutMs) / 1000)));
+        }
+        return argv;
+      },
+      true
+    ),
+    orchestrate: (args: unknown): Promise<HerdrResult> => invoke(
+      args,
+      orchestrateArgs,
+      (value) => {
+        // Apply the agent default only after validation, never to signed arguments.
+        const agent = typeof value.agent === 'string' && AGENTS.has(value.agent) ? value.agent : 'claude';
+        const argv = ['run', '--bg', '--json'];
+        if (typeof value.name === 'string') argv.push('--name', value.name);
+        if (typeof value.cwd === 'string') argv.push('--cwd', value.cwd);
+        if (value.noParent === true) argv.push('--no-parent');
+        else if (typeof value.parent === 'string') argv.push('--parent', value.parent);
+        if (value.outliveParent === true) argv.push('--outlive-parent');
+        argv.push(agent, String(value.task));
+        return argv;
+      },
       true
     )
   });

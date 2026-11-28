@@ -24,7 +24,7 @@ export interface JcManifest {
 
 export const JC_MANIFEST: JcManifest = {
   "version": "acs.jc.v1",
-  "manifestHash": "bab264827277e62f6c590228a0f156499b9359635fa60075080fa7d8c182e5ab",
+  "manifestHash": "01a46510620d753619df7e740aa0be71474bbe71a005d6ddc331540f404e84c5",
   "scopes": [
     "fs.read",
     "fs.write",
@@ -607,78 +607,6 @@ export const JC_MANIFEST: JcManifest = {
       "cliCommands": [
         "git status"
       ]
-    },
-    {
-      "name": "herdr_read",
-      "description": "Read bounded screen and history output from one herdr-core terminal.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "terminal": {
-            "type": "string",
-            "description": "Terminal address or machine/terminal address"
-          },
-          "lines": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 2000,
-            "default": 100
-          }
-        },
-        "required": [
-          "terminal"
-        ],
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.read"
-      ],
-      "actionKind": "jc.process.read",
-      "risk": "low",
-      "requiresApproval": false,
-      "group": "process",
-      "pathArguments": [],
-      "cliCommands": []
-    },
-    {
-      "name": "herdr_status",
-      "description": "Report herdr-core reachability, version, and live terminal count.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.read"
-      ],
-      "actionKind": "jc.process.read",
-      "risk": "low",
-      "requiresApproval": false,
-      "group": "process",
-      "pathArguments": [],
-      "cliCommands": []
-    },
-    {
-      "name": "herdr_terminals",
-      "description": "List live herdr-core terminals, optionally including all terminals.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "all": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.read"
-      ],
-      "actionKind": "jc.process.read",
-      "risk": "low",
-      "requiresApproval": false,
-      "group": "process",
-      "pathArguments": [],
-      "cliCommands": []
     },
     {
       "name": "jc_doctor",
@@ -1317,6 +1245,181 @@ export const JC_MANIFEST: JcManifest = {
       "cliCommands": [
         "write"
       ]
+    },
+    {
+      "name": "herdr_orchestrate",
+      "description": "Start a bounded coding-agent terminal through herdr-core with a task prompt. This creates a persistent process.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Task prompt handed to the agent"
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "gemini",
+              "opencode",
+              "hermes"
+            ],
+            "description": "Allowlisted coding agent"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "description": "Unique live terminal name"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Absolute working directory"
+          },
+          "parent": {
+            "type": "string",
+            "description": "Parent terminal address"
+          },
+          "noParent": {
+            "type": "boolean",
+            "description": "Start without a parent terminal"
+          },
+          "outliveParent": {
+            "type": "boolean",
+            "description": "Keep running after the parent exits"
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_prompt",
+      "description": "Send a prompt to one herdr-core agent terminal and press Enter; optionally wait for that turn. This mutates a live session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal address or machine/terminal address"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Prompt text pasted to the terminal"
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait for the turn this prompt starts"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 600000,
+            "description": "Wait timeout in milliseconds"
+          }
+        },
+        "required": [
+          "terminal",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_read",
+      "description": "Read bounded screen and history output from one herdr-core terminal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal address or machine/terminal address"
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000,
+            "default": 100
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.read"
+      ],
+      "actionKind": "jc.process.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_status",
+      "description": "Report herdr-core reachability, version, and live terminal count.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.read"
+      ],
+      "actionKind": "jc.process.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_terminals",
+      "description": "List live herdr-core terminals, optionally including all terminals.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.read"
+      ],
+      "actionKind": "jc.process.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
     }
   ]
 };

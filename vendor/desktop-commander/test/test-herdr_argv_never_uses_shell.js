@@ -89,13 +89,33 @@ try {
   assert.equal(spawned, false);
   assert.equal(rejected.error.kind, 'invalid_argument');
 
+  await fake('{"sent":true}');
+  const promptArgs = { terminal: 't1', text: 'continue', wait: true, timeoutMs: 3000 };
+  const prompt = await handlers.prompt(promptArgs);
+  assert.equal(prompt.ok, true);
+  assert.deepEqual(prompt.result, { sent: true });
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['send','t1','continue','--json','--wait','--timeout','3']);
+  assert.deepEqual(promptArgs, { terminal: 't1', text: 'continue', wait: true, timeoutMs: 3000 });
+
+  await fake('{"terminal":"t7"}');
+  const orchestrate = await handlers.orchestrate({ task: 'review the diff', agent: 'codex', name: 'jc-review', cwd: '/home/jacen', noParent: true, outliveParent: true });
+  assert.equal(orchestrate.ok, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--name','jc-review','--cwd','/home/jacen','--no-parent','--outlive-parent','codex','review the diff']);
+
+  let orchestrationSpawned = false;
+  const guarded = createHerdrHandlers({ env: { PATH: bin }, onSpawn: () => { orchestrationSpawned = true; } });
+  const badOrchestrate = await guarded.orchestrate({ task: 'review', parent: 't1', noParent: true });
+  assert.equal(badOrchestrate.ok, false);
+  assert.equal(badOrchestrate.error.kind, 'invalid_argument');
+  assert.equal(orchestrationSpawned, false);
+
   await fake('{"terminals":[]}');
   const status = await handlers.status({});
   assert.equal(status.ok, true);
   assert.equal(status.reachable, true);
   assert.equal(status.version, 'hc 1.2.3');
   assert.equal(status.terminalCount, 0);
-  console.log('herdr_argv_never_uses_shell: 11 checks passed');
+  console.log('herdr_argv_never_uses_shell: 14 checks passed');
 } finally {
   await fs.rm(tmp, { recursive: true, force: true });
 }

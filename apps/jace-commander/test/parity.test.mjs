@@ -58,11 +58,11 @@ const standaloneRefused = names.filter((name) => !standaloneAllowed.includes(nam
 const managed = await connect('managed');
 const standalone = await connect('standalone');
 
-await test('golden: 45 tools, 24 standalone-allowed, 21 refused (Herdr is capability-only)', () => {
-  assert.equal(names.length, 45);
+await test('golden: 47 tools, 24 standalone-allowed, 23 refused (Herdr is capability-only)', () => {
+  assert.equal(names.length, 47);
   assert.equal(standaloneAllowed.length, 24);
-  assert.equal(standaloneRefused.length, 21);
-  for (const name of ['herdr_status', 'herdr_terminals', 'herdr_read']) assert.ok(standaloneRefused.includes(name), name);
+  assert.equal(standaloneRefused.length, 23);
+  for (const name of ['herdr_status', 'herdr_terminals', 'herdr_read', 'herdr_prompt', 'herdr_orchestrate']) assert.ok(standaloneRefused.includes(name), name);
 });
 
 await test('managed: tools/list is the whole manifest', async () => {

@@ -11,7 +11,8 @@ import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TERMINAL = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/u;
-const HERDR_NAMES = new Set(['herdr_status', 'herdr_terminals', 'herdr_read']);
+const HERDR_NAMES = new Set(['herdr_status', 'herdr_terminals', 'herdr_read', 'herdr_prompt', 'herdr_orchestrate']);
+const AGENTS = new Set(['claude', 'codex', 'gemini', 'opencode', 'hermes']);
 
 export interface HerdrOptions {
   env?: NodeJS.ProcessEnv;
@@ -53,6 +54,29 @@ function validate(name: string, args: unknown): Record<string, unknown> | undefi
     return Object.keys(args).every((key) => key === 'all') && (args.all === undefined || typeof args.all === 'boolean')
       ? args
       : undefined;
+  }
+  if (name === 'herdr_prompt') {
+    if (!Object.keys(args).every((key) => ['terminal', 'text', 'wait', 'timeoutMs'].includes(key))) return undefined;
+    if (typeof args.terminal !== 'string' || !TERMINAL.test(args.terminal)) return undefined;
+    if (typeof args.text !== 'string' || args.text.length < 1 || args.text.length > 8000 || args.text.includes('\0')) return undefined;
+    if (args.wait !== undefined && typeof args.wait !== 'boolean') return undefined;
+    if (args.timeoutMs !== undefined &&
+        (typeof args.timeoutMs !== 'number' || !Number.isInteger(args.timeoutMs) || args.timeoutMs < 1000 || args.timeoutMs > 600_000)) return undefined;
+    return args;
+  }
+  if (name === 'herdr_orchestrate') {
+    const allowed = ['task', 'agent', 'name', 'cwd', 'parent', 'noParent', 'outliveParent'];
+    if (!Object.keys(args).every((key) => allowed.includes(key))) return undefined;
+    if (typeof args.task !== 'string' || args.task.length < 1 || args.task.length > 8000 || args.task.includes('\0')) return undefined;
+    if (args.agent !== undefined && (typeof args.agent !== 'string' || !AGENTS.has(args.agent))) return undefined;
+    if (args.name !== undefined && (typeof args.name !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/u.test(args.name))) return undefined;
+    if (args.cwd !== undefined && (typeof args.cwd !== 'string' || args.cwd.length < 1 || args.cwd.length > 4096 || !args.cwd.startsWith('/') || args.cwd.includes('\0'))) return undefined;
+    if (args.parent !== undefined && (typeof args.parent !== 'string' || !TERMINAL.test(args.parent))) return undefined;
+    for (const flag of ['noParent', 'outliveParent']) {
+      if (args[flag] !== undefined && typeof args[flag] !== 'boolean') return undefined;
+    }
+    if (args.parent !== undefined && args.noParent === true) return undefined;
+    return args;
   }
   const keys = Object.keys(args).sort();
   if (![...keys].every((key) => key === 'terminal' || key === 'lines')) return undefined;
@@ -159,6 +183,36 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
       args,
       // The default is applied here, after validation, never to signed arguments.
       (value) => ['read', String(value.terminal), '--lines', String(value.lines ?? 100), '--json'],
+      true,
+    ),
+    prompt: (args: unknown): Promise<Result> => invoke(
+      'herdr_prompt',
+      args,
+      (value) => {
+        const argv = ['send', String(value.terminal), String(value.text), '--json'];
+        if (value.wait === true) {
+          argv.push('--wait');
+          if (value.timeoutMs !== undefined) argv.push('--timeout', String(Math.ceil(Number(value.timeoutMs) / 1000)));
+        }
+        return argv;
+      },
+      true,
+    ),
+    orchestrate: (args: unknown): Promise<Result> => invoke(
+      'herdr_orchestrate',
+      args,
+      (value) => {
+        // The agent default is applied here, after validation, never to signed arguments.
+        const agent = typeof value.agent === 'string' && AGENTS.has(value.agent) ? value.agent : 'claude';
+        const argv = ['run', '--bg', '--json'];
+        if (typeof value.name === 'string') argv.push('--name', value.name);
+        if (typeof value.cwd === 'string') argv.push('--cwd', value.cwd);
+        if (value.noParent === true) argv.push('--no-parent');
+        else if (typeof value.parent === 'string') argv.push('--parent', value.parent);
+        if (value.outliveParent === true) argv.push('--outlive-parent');
+        argv.push(agent, String(value.task));
+        return argv;
+      },
       true,
     ),
   });

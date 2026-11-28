@@ -61,13 +61,15 @@ describe("jc-tool-manifest", () => {
       "run_command",
       "start_terminal_session",
       "interact_with_process",
-      "delete_file"
+      "delete_file",
+      "herdr_prompt",
+      "herdr_orchestrate"
     ]);
     for (const entry of jcToolContracts()) {
       expect(entry.requiresApproval, entry.name).toBe(approval.has(entry.name));
     }
     expect(jcToolContracts().filter((entry) => entry.requiresApproval && entry.name !== "privileged_exec").length).toBe(
-      15
+      17
     );
     expect(jcToolContract("privileged_exec")?.description).toContain("admin mode ACS may auto-authorize");
     expect(jcToolContracts().length).toBeGreaterThanOrEqual(30);

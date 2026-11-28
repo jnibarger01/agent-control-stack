@@ -305,7 +305,7 @@ describe("jc-tool-manifest drift gate", () => {
     });
 
     describe("Herdr tools require a verified ACS capability", () => {
-      const herdrNames = ["herdr_status", "herdr_terminals", "herdr_read"];
+      const herdrNames = ["herdr_status", "herdr_terminals", "herdr_read", "herdr_prompt", "herdr_orchestrate"];
 
       it("refuses standalone authorization and rejects local table overrides", () => {
         const authorizers = jcAppAuthorizers;
@@ -336,6 +336,24 @@ describe("jc-tool-manifest drift gate", () => {
         const v = verifier(publicKey);
         v.verify("herdr_read", args, capability);
         expect(() => v.verify("herdr_read", args, capability)).toThrow(/JC_CAPABILITY_NONCE_REPLAY/);
+      });
+
+      it("binds prompt and orchestrate capabilities to their exact tool and arguments", () => {
+        const { privateKey, publicKey } = keys();
+        const promptArgs = { terminal: "t1", text: "continue" };
+        const capability = mint(privateKey, "herdr_prompt", promptArgs);
+        const v = verifier(publicKey);
+        v.verify("herdr_prompt", promptArgs, capability);
+        expect(() => v.verify("herdr_orchestrate", { task: "continue" }, capability)).toThrow(/JC_CAPABILITY_TOOL_MISMATCH/);
+        expect(() => v.verify("herdr_prompt", { ...promptArgs, wait: true }, capability)).toThrow(
+          /JC_CAPABILITY_ARGUMENTS_MISMATCH/
+        );
+        const orchestrateArgs = { task: "review the diff", agent: "codex" as const };
+        const orchestrateCapability = mint(privateKey, "herdr_orchestrate", orchestrateArgs);
+        expect(() => mint(privateKey, "herdr_orchestrate", { ...orchestrateArgs, parent: "t1", noParent: true })).toThrow(
+          /parent and noParent are mutually exclusive/
+        );
+        v.verify("herdr_orchestrate", orchestrateArgs, orchestrateCapability);
       });
 
       it("never defaults or rewrites signed arguments", () => {

@@ -67,7 +67,7 @@ export const JC_PROVIDERS: readonly JcProviderDefinition[] = Object.freeze([
     tools: [
       'start_process', 'read_process_output', 'list_processes', 'kill_process',
       'run_command', 'start_terminal_session', 'interact_with_process',
-      'herdr_status', 'herdr_terminals', 'herdr_read',
+      'herdr_status', 'herdr_terminals', 'herdr_read', 'herdr_prompt', 'herdr_orchestrate',
     ],
   },
   { id: 'jc.privileged', needs: 'root-helper', required: false, tools: ['privileged_exec'] },
