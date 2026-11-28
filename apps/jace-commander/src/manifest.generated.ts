@@ -24,7 +24,7 @@ export interface JcManifest {
 
 export const JC_MANIFEST: JcManifest = {
   "version": "acs.jc.v1",
-  "manifestHash": "6a5bbffe95ce487a51a467785f82dfa34476fcd8a460bd3f647c69121326a074",
+  "manifestHash": "379425658b74509eec114cbf811120b5fe26eeb874401a87f5530eddf07f3679",
   "scopes": [
     "fs.read",
     "fs.write",
@@ -752,9 +752,15 @@ export const JC_MANIFEST: JcManifest = {
               "codex",
               "gemini",
               "opencode",
-              "hermes"
+              "hermes",
+              "pi"
             ],
             "description": "Allowlisted coding agent"
+          },
+          "model": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$",
+            "description": "Model id passed to the selected agent as --model"
           },
           "name": {
             "type": "string",

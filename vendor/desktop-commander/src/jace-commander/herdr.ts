@@ -14,10 +14,11 @@ const promptArgs = z.strictObject({
   wait: z.boolean().optional(),
   timeoutMs: z.number().int().min(1000).max(600_000).optional()
 });
-const AGENTS = new Set(['claude', 'codex', 'gemini', 'opencode', 'hermes']);
+const AGENTS = new Set(['claude', 'codex', 'gemini', 'opencode', 'hermes', 'pi']);
 const orchestrateArgs = z.strictObject({
   task: herdrText,
-  agent: z.enum(['claude', 'codex', 'gemini', 'opencode', 'hermes']).optional(),
+  agent: z.enum(['claude', 'codex', 'gemini', 'opencode', 'hermes', 'pi']).optional(),
+  model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$/u).optional(),
   name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/u).optional(),
   cwd: z.string().min(1).max(4096).refine((value) => value.startsWith('/') && !value.includes('\0'), 'must be an absolute path').optional(),
   parent: terminalAddress.optional(),
@@ -187,6 +188,7 @@ export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
         if (value.noParent === true) argv.push('--no-parent');
         else if (typeof value.parent === 'string') argv.push('--parent', value.parent);
         if (value.outliveParent === true) argv.push('--outlive-parent');
+        if (typeof value.model === 'string') argv.push('--model', value.model);
         argv.push(agent, String(value.task));
         return argv;
       },

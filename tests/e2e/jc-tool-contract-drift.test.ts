@@ -348,12 +348,15 @@ describe("jc-tool-manifest drift gate", () => {
         expect(() => v.verify("herdr_prompt", { ...promptArgs, wait: true }, capability)).toThrow(
           /JC_CAPABILITY_ARGUMENTS_MISMATCH/
         );
-        const orchestrateArgs = { task: "review the diff", agent: "codex" as const };
+        const orchestrateArgs = { task: "review the diff", agent: "pi" as const, model: "openai/gpt-5" };
         const orchestrateCapability = mint(privateKey, "herdr_orchestrate", orchestrateArgs);
         expect(() => mint(privateKey, "herdr_orchestrate", { ...orchestrateArgs, parent: "t1", noParent: true })).toThrow(
           /parent and noParent are mutually exclusive/
         );
         v.verify("herdr_orchestrate", orchestrateArgs, orchestrateCapability);
+        expect(() => mint(privateKey, "herdr_orchestrate", { ...orchestrateArgs, model: "bad model" })).toThrow(
+          /herdr_orchestrate: model/
+        );
       });
 
       it("never defaults or rewrites signed arguments", () => {

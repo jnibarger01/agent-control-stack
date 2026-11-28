@@ -101,6 +101,12 @@ try {
   const orchestrate = await handlers.orchestrate({ task: 'review the diff', agent: 'codex', name: 'jc-review', cwd: '/home/jacen', noParent: true, outliveParent: true });
   assert.equal(orchestrate.ok, true);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--name','jc-review','--cwd','/home/jacen','--no-parent','--outlive-parent','codex','review the diff']);
+  const orchestrateModel = await handlers.orchestrate({ task: 'refactor', agent: 'pi', model: 'openai/gpt-5' });
+  assert.equal(orchestrateModel.ok, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--model','openai/gpt-5','pi','refactor']);
+  const badModel = await handlers.orchestrate({ task: 'refactor', agent: 'pi', model: 'bad model' });
+  assert.equal(badModel.ok, false);
+  assert.equal(badModel.error.kind, 'invalid_argument');
 
   let orchestrationSpawned = false;
   const guarded = createHerdrHandlers({ env: { PATH: bin }, onSpawn: () => { orchestrationSpawned = true; } });
@@ -115,7 +121,7 @@ try {
   assert.equal(status.reachable, true);
   assert.equal(status.version, 'hc 1.2.3');
   assert.equal(status.terminalCount, 0);
-  console.log('herdr_argv_never_uses_shell: 14 checks passed');
+  console.log('herdr_argv_never_uses_shell: 16 checks passed');
 } finally {
   await fs.rm(tmp, { recursive: true, force: true });
 }

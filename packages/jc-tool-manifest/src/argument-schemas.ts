@@ -39,6 +39,7 @@ const HERDR_TEXT = z
   .max(8000)
   .refine((value) => !value.includes("\0"), "text must not contain NUL");
 const HERDR_NAME = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/u);
+const HERDR_MODEL = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$/u);
 const HERDR_PROMPT_TIMEOUT_MS = z.number().int().min(1000).max(600_000);
 const WAIT_MS = z.number().int().min(0).max(60_000);
 const NORMALIZED_ABSOLUTE = ABSOLUTE.refine(
@@ -329,7 +330,8 @@ export const JC_TOOL_ARGUMENT_SCHEMAS: Readonly<Record<JcToolName, z.ZodType>> =
   }),
   herdr_orchestrate: z.strictObject({
     task: HERDR_TEXT,
-    agent: z.enum(["claude", "codex", "gemini", "opencode", "hermes"]).optional(),
+    agent: z.enum(["claude", "codex", "gemini", "opencode", "hermes", "pi"]).optional(),
+    model: HERDR_MODEL.optional(),
     name: HERDR_NAME.optional(),
     cwd: ABSOLUTE.optional(),
     parent: HERDR_TERMINAL.optional(),

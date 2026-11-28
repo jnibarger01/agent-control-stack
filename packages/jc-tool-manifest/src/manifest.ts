@@ -848,7 +848,8 @@ const TOOL_ROWS: Readonly<Record<JcToolName, ToolRow>> = {
       type: "object",
       properties: {
         task: { type: "string", minLength: 1, maxLength: 8000, description: "Task prompt handed to the agent" },
-        agent: { type: "string", enum: ["claude", "codex", "gemini", "opencode", "hermes"], description: "Allowlisted coding agent" },
+        agent: { type: "string", enum: ["claude", "codex", "gemini", "opencode", "hermes", "pi"], description: "Allowlisted coding agent" },
+        model: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$", description: "Model id passed to the selected agent as --model" },
         name: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,31}$", description: "Unique live terminal name" },
         cwd: str("Absolute working directory"),
         parent: str("Parent terminal address"),
