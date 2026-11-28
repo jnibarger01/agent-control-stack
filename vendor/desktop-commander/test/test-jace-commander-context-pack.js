@@ -346,5 +346,15 @@ await test('shared redaction vectors: quoted, escaped and nested JSON secrets ar
   }
 });
 
+await test('deeply nested JSON cannot exhaust the stack; a secret beside it is still redacted', () => {
+  const deep = '['.repeat(10_000) + '0' + ']'.repeat(10_000);
+  assert.doesNotThrow(() => redactContext(deep));
+  const secret = ['abcdef', '-deep-1'].join('');
+  const mixed = `{"token": "${secret}", "deep": ${'['.repeat(10_000)}${']'.repeat(10_000)}}`;
+  const out = redactContext(mixed);
+  assert.ok(!out.text.includes(secret), 'the secret beside deep nesting does not survive');
+  assert.match(out.text, /\[REDACTED:assignment\]/u);
+});
+
 console.log(`context-pack: ${passed} passed`);
 fs.rmSync(tmp, { recursive: true, force: true });

@@ -4,15 +4,15 @@
 // fragments, so no credential-looking literal is committed. The redaction rules see the same
 // text either way.
 const SECRETS = {
-  horse: ['correct', '-horse-9'].join(''),
-  apiKey: ['sk', '-abcdefghijklmnop'].join(''),
-  escaped: ['pa', '\\"', 'ss-word-99'].join(''),
-  escapedTail: ['ss', '-word-99'].join(''),
-  nested: ['tok', '-value-12345'].join(''),
-  numeric: ['1234', '56789'].join(''),
-  assign: ['hunter', '22-xyz'].join(''),
-  escapedAssign: ['abcdef', '-secret'].join(''),
-  yaml: ['hunter', '22-long'].join(''),
+  horse: ["correct", "-horse-9"].join(""),
+  apiKey: ["sk", "-abcdefghijklmnop"].join(""),
+  escaped: ["pa", '\\"', "ss-word-99"].join(""),
+  escapedTail: ["ss", "-word-99"].join(""),
+  nested: ["tok", "-value-12345"].join(""),
+  numeric: ["1234", "56789"].join(""),
+  assign: ["hunter", "22-xyz"].join(""),
+  escapedAssign: ["abcdef", "-secret"].join(""),
+  yaml: ["hunter", "22-long"].join("")
 };
 
 export function materialize(text) {
@@ -27,6 +27,6 @@ export function loadRedactionVectors(json) {
     ...vector,
     input: materialize(vector.input),
     absent: (vector.absent ?? []).map(materialize),
-    present: (vector.present ?? []).map(materialize),
+    present: (vector.present ?? []).map(materialize)
   }));
 }

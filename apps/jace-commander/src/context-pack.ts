@@ -153,13 +153,17 @@ function parseJson(text: string): { value: unknown } | undefined {
  * Structured pass over parsed JSON: string values under secret-like keys become placeholders, and string values
  * that are themselves JSON documents are walked too. Other values are returned unchanged.
  */
-function redactJsonValue(value: unknown, redactions: Record<string, number>): { value: unknown; changed: boolean } {
+/** Deeper JSON is left to the pattern pass, so a hostile nesting depth cannot exhaust the stack. */
+const MAX_JSON_DEPTH = 64;
+
+function redactJsonValue(value: unknown, redactions: Record<string, number>, depth: number): { value: unknown; changed: boolean } {
+  if (depth > MAX_JSON_DEPTH) return { value, changed: false };
   if (typeof value === 'string') {
     const trimmed = value.trimStart();
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       const nested = parseJson(trimmed);
       if (nested) {
-        const walked = redactJsonValue(nested.value, redactions);
+        const walked = redactJsonValue(nested.value, redactions, depth + 1);
         if (walked.changed) return { value: JSON.stringify(walked.value), changed: true };
       }
     }
@@ -168,7 +172,7 @@ function redactJsonValue(value: unknown, redactions: Record<string, number>): { 
   if (Array.isArray(value)) {
     let changed = false;
     const items = value.map((item) => {
-      const walked = redactJsonValue(item, redactions);
+      const walked = redactJsonValue(item, redactions, depth + 1);
       changed ||= walked.changed;
       return walked.value;
     });
@@ -183,7 +187,7 @@ function redactJsonValue(value: unknown, redactions: Record<string, number>): { 
         redactions.assignment = (redactions.assignment ?? 0) + 1;
         changed = true;
       } else {
-        const walked = redactJsonValue(child, redactions);
+        const walked = redactJsonValue(child, redactions, depth + 1);
         out[key] = walked.value;
         changed ||= walked.changed;
       }
@@ -202,8 +206,15 @@ export function redactContext(text: string): { text: string; redactions: Record<
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     const parsed = parseJson(trimmed);
     if (parsed) {
-      const walked = redactJsonValue(parsed.value, redactions);
-      if (walked.changed) out = JSON.stringify(walked.value, null, 2);
+      const structural: Record<string, number> = {};
+      try {
+        const walked = redactJsonValue(parsed.value, structural, 0);
+        if (walked.changed) out = JSON.stringify(walked.value, null, 2);
+        Object.assign(redactions, structural);
+      } catch (error) {
+        // Too deep to re-serialize: keep the text as it is. The pattern pass below still runs over it.
+        if (!(error instanceof RangeError)) throw error;
+      }
     }
   }
   for (const rule of REDACTIONS) {
