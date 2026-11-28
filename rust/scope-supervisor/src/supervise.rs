@@ -358,10 +358,9 @@ fn seal_inherited_descriptors() {
                 .file_name()
                 .to_string_lossy()
                 .parse::<std::os::fd::RawFd>()
+                && fd > 2
             {
-                if fd > 2 {
-                    let _ = fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC));
-                }
+                let _ = fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC));
             }
         }
     }
