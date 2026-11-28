@@ -499,7 +499,12 @@ const TOOL_ROWS: Readonly<Record<JcToolName, ToolRow>> = {
         offset: { type: "integer", minimum: 0, description: "Legacy: absolute stdout cursor" },
         stdoutOffset: { type: "integer", minimum: 0, description: "Absolute stdout cursor (streaming)" },
         stderrOffset: { type: "integer", minimum: 0, description: "Absolute stderr cursor (streaming)" },
-        waitMs: { type: "integer", minimum: 0, maximum: 60000, description: "Wait up to this long for new output when none is available" }
+        waitMs: {
+          type: "integer",
+          minimum: 0,
+          maximum: 60000,
+          description: "Wait up to this long for new output when none is available"
+        }
       },
       required: ["sessionId"],
       additionalProperties: false

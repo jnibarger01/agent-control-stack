@@ -64,7 +64,8 @@ describe("migration 029: jace_commander tool allowlist", () => {
       }>
     ).map((entry) => entry.tool_name);
     expect(tools).toHaveLength(43);
-    expect(tools).toContain("context_pack");    expect(tools).toContain("privileged_exec");
+    expect(tools).toContain("context_pack");
+    expect(tools).toContain("privileged_exec");
     expect(tools).toContain("read_multiple_files");
     expect(tools).toContain("start_search");
     expect(tools).toContain("stop_search");

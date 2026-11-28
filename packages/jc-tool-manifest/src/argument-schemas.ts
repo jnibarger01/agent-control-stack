@@ -244,38 +244,36 @@ export const JC_TOOL_ARGUMENT_SCHEMAS: Readonly<Record<JcToolName, z.ZodType>> =
     cwd: ABSOLUTE,
     timeoutMs: z.number().int().min(1).max(600_000).optional()
   }),
-  context_pack: z.strictObject({
-    files: z.array(ABSOLUTE).max(16).optional(),
-    pins: z.record(z.string(), SHA256_HEX).optional(),
-    fileTrust: CONTEXT_TRUST.optional(),
-    inline: z
-      .array(
-        z.strictObject({
-          id: CONTEXT_ID,
-          text: z.string().max(65_536),
-          trust: CONTEXT_TRUST,
-          priority: CONTEXT_PRIORITY.optional()
-        })
-      )
-      .max(16)
-      .optional(),
-    budgetTokens: z.number().int().min(1).max(200_000).optional()
-  }).refine(
-    (args) => {
+  context_pack: z
+    .strictObject({
+      files: z.array(ABSOLUTE).max(16).optional(),
+      pins: z.record(z.string(), SHA256_HEX).optional(),
+      fileTrust: CONTEXT_TRUST.optional(),
+      inline: z
+        .array(
+          z.strictObject({
+            id: CONTEXT_ID,
+            text: z.string().max(65_536),
+            trust: CONTEXT_TRUST,
+            priority: CONTEXT_PRIORITY.optional()
+          })
+        )
+        .max(16)
+        .optional(),
+      budgetTokens: z.number().int().min(1).max(200_000).optional()
+    })
+    .refine((args) => {
       const total = (args.files?.length ?? 0) + (args.inline?.length ?? 0);
       return total >= 1 && total <= 16;
-    },
-    "files and inline must hold 1 to 16 sources in total"
-  ).refine(
-    (args) => {
+    }, "files and inline must hold 1 to 16 sources in total")
+    .refine((args) => {
       const ids = [...(args.files ?? []), ...(args.inline ?? []).map((item) => item.id)];
       return new Set(ids).size === ids.length;
-    },
-    "source ids must be unique across files and inline"
-  ).refine(
-    (args) => Object.keys(args.pins ?? {}).every((pinned) => (args.files ?? []).includes(pinned)),
-    "pins may only name paths listed in files"
-  ),
+    }, "source ids must be unique across files and inline")
+    .refine(
+      (args) => Object.keys(args.pins ?? {}).every((pinned) => (args.files ?? []).includes(pinned)),
+      "pins may only name paths listed in files"
+    ),
   read_process_output: z.strictObject({
     sessionId: ID,
     offset: z.number().int().min(0).optional(),
