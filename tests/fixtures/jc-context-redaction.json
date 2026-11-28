@@ -1,0 +1,72 @@
+{
+  "vectors": [
+    {
+      "name": "json quoted key",
+      "input": "{\"password\":\"correct-horse-9\"}",
+      "absent": ["correct-horse-9"],
+      "present": ["[REDACTED:assignment]"]
+    },
+    {
+      "name": "json pretty-printed multiline",
+      "input": "{\n  \"api_key\": \"sk-abcdefghijklmnop\",\n  \"name\": \"svc\"\n}\n",
+      "absent": ["sk-abcdefghijklmnop"],
+      "present": ["\"name\": \"svc\""]
+    },
+    {
+      "name": "json escaped quote inside a value",
+      "input": "{\"password\": \"pa\\\"ss-word-99\"}",
+      "absent": ["ss-word-99"],
+      "present": []
+    },
+    {
+      "name": "nested json inside a json string",
+      "input": "{\"config\": \"{\\\"auth_token\\\": \\\"tok-value-12345\\\"}\"}",
+      "absent": ["tok-value-12345"],
+      "present": []
+    },
+    {
+      "name": "json numeric value under a secret key",
+      "input": "{\"token\": 123456789}",
+      "absent": ["123456789"],
+      "present": []
+    },
+    {
+      "name": "quoted assignment outside json",
+      "input": "password = \"hunter22-xyz\"",
+      "absent": ["hunter22-xyz"],
+      "present": ["[REDACTED:assignment]"]
+    },
+    {
+      "name": "escaped quotes outside json",
+      "input": "config: {\\\"password\\\": \\\"abcdef-secret\\\"}",
+      "absent": ["abcdef-secret"],
+      "present": []
+    },
+    {
+      "name": "yaml nested assignment",
+      "input": "db:\n  password: hunter22-long\n  host: localhost\n",
+      "absent": ["hunter22-long"],
+      "present": ["host: localhost"]
+    },
+    {
+      "name": "false positive: tokenizer and token counts",
+      "input": "{\"tokenizer\": \"bert-base-uncased\", \"max_tokens\": 4096}",
+      "unchanged": true
+    },
+    {
+      "name": "false positive: hint and name keys",
+      "input": "password_hint: \"use the usual one\"\nsecret_name: my-secret-store-name\n",
+      "unchanged": true
+    },
+    {
+      "name": "false positive: prose",
+      "input": "The password: is stored in the vault and tokens are rotated.",
+      "unchanged": true
+    },
+    {
+      "name": "a structured placeholder is not counted twice",
+      "input": "{\"password\":\"correct-horse-9\"}",
+      "assignmentCount": 1
+    }
+  ]
+}

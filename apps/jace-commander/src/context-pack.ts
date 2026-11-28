@@ -126,23 +126,93 @@ const REDACTIONS: ReadonlyArray<{ name: string; pattern: RegExp; replace?: (matc
     replace: (_match, prefix) => `${prefix}[REDACTED:url_credentials]@`,
   },
   {
+    // The secret word must end the key, so `tokenizer = ...` and `password_hint: ...` are not matched. Quoted
+    // and backslash-escaped keys and values (JSON inside a larger text) are matched; the value may not be empty.
     name: 'assignment',
-    pattern: /\b([A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key)[A-Za-z0-9_.-]*\s*[:=]\s*)(["']?)[^\s"',;]{6,}\2/giu,
-    replace: (_match, prefix, quote) => `${prefix}${quote}[REDACTED:assignment]${quote}`,
+    pattern: /(\\?["']?)(\b[A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key))\1(\s*[:=]\s*)(\\?["']?)((?:\\.|[^\\\s"',;]){6,})\4/giu,
+    replace: (match, quote, key, separator, valueQuote, value) => {
+      // A value that is already a placeholder came from the structured pass; leave it, and do not count it again.
+      if (value.startsWith('[REDACTED:')) return match;
+      return `${quote}${key}${quote}${separator}${valueQuote}[REDACTED:assignment]${valueQuote}`;
+    },
   },
 ];
+
+/** Keys whose string values are secrets, matched on the normalized key: `auth_token` and `authToken` match, `tokenizer` does not. */
+const SECRET_KEY = /(?:password|passwd|secret|token|apikey|accesskey|privatekey)$/u;
+
+function parseJson(text: string): { value: unknown } | undefined {
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Structured pass over parsed JSON: string values under secret-like keys become placeholders, and string values
+ * that are themselves JSON documents are walked too. Other values are returned unchanged.
+ */
+function redactJsonValue(value: unknown, redactions: Record<string, number>): { value: unknown; changed: boolean } {
+  if (typeof value === 'string') {
+    const trimmed = value.trimStart();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      const nested = parseJson(trimmed);
+      if (nested) {
+        const walked = redactJsonValue(nested.value, redactions);
+        if (walked.changed) return { value: JSON.stringify(walked.value), changed: true };
+      }
+    }
+    return { value, changed: false };
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const items = value.map((item) => {
+      const walked = redactJsonValue(item, redactions);
+      changed ||= walked.changed;
+      return walked.value;
+    });
+    return { value: items, changed };
+  }
+  if (value !== null && typeof value === 'object') {
+    let changed = false;
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value)) {
+      if (typeof child === 'string' && child.length > 0 && SECRET_KEY.test(key.toLowerCase().replace(/[^a-z0-9]/gu, ''))) {
+        out[key] = '[REDACTED:assignment]';
+        redactions.assignment = (redactions.assignment ?? 0) + 1;
+        changed = true;
+      } else {
+        const walked = redactJsonValue(child, redactions);
+        out[key] = walked.value;
+        changed ||= walked.changed;
+      }
+    }
+    return { value: out, changed };
+  }
+  return { value, changed: false };
+}
 
 /** Redacts known secret shapes; returns the text and how many of each shape were replaced. */
 export function redactContext(text: string): { text: string; redactions: Record<string, number> } {
   const redactions: Record<string, number> = {};
   let out = text;
+  // A whole-text JSON document is redacted structurally; it is re-serialized only when something was redacted.
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    const parsed = parseJson(trimmed);
+    if (parsed) {
+      const walked = redactJsonValue(parsed.value, redactions);
+      if (walked.changed) out = JSON.stringify(walked.value, null, 2);
+    }
+  }
   for (const rule of REDACTIONS) {
     out = out.replace(rule.pattern, (...args: unknown[]) => {
-      redactions[rule.name] = (redactions[rule.name] ?? 0) + 1;
       // String.replace passes (match, ...groups, offset, input); the last two are not groups.
       const [match = '', ...groups] = args.slice(0, -2) as string[];
-      if (rule.replace) return rule.replace(match, ...groups);
-      return `[REDACTED:${rule.name}]`;
+      const replacement = rule.replace ? rule.replace(match, ...groups) : `[REDACTED:${rule.name}]`;
+      if (replacement !== match) redactions[rule.name] = (redactions[rule.name] ?? 0) + 1;
+      return replacement;
     });
   }
   return { text: out, redactions };

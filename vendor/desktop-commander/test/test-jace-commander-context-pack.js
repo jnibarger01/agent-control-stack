@@ -333,5 +333,17 @@ await test('a relative file path is refused as invalid_argument in standalone ca
   await assert.rejects(buildContextPack({ files: ['relative.md'] }, policy), (error) => error?.code === 'invalid_argument');
 });
 
+// Shared redaction vectors: the same file drives apps/jace-commander/test/context-redaction.test.mjs.
+const redactionVectors = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/jc-context-redaction.json', import.meta.url), 'utf8')).vectors;
+await test('shared redaction vectors: quoted, escaped and nested JSON secrets are redacted; false positives are not', () => {
+  for (const v of redactionVectors) {
+    const r = redactContext(v.input);
+    for (const s of v.absent ?? []) assert.ok(!r.text.includes(s), `${v.name}: leaked ${JSON.stringify(s)}`);
+    for (const s of v.present ?? []) assert.ok(r.text.includes(s), `${v.name}: missing ${JSON.stringify(s)}`);
+    if (v.unchanged) assert.equal(r.text, v.input, `${v.name}: false positive`);
+    if (v.assignmentCount !== undefined) assert.equal(r.redactions.assignment ?? 0, v.assignmentCount, v.name);
+  }
+});
+
 console.log(`context-pack: ${passed} passed`);
 fs.rmSync(tmp, { recursive: true, force: true });
