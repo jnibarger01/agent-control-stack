@@ -18,8 +18,9 @@ paths = [
   # fake AWS key AKIAABCDEFGHIJKLMNOP used as secret_scan test input.
   '''(^|/)apps/dc-relay/test/test-control-plane-pairing\.js$''',
   '''(^|/)vendor/desktop-commander/test/test-execution-tools\.js$''',
-  # Context-pack redaction fixtures: fake key shapes (AKIA..., sk-..., ghp_...)
-  # that the redaction under test must match. They are not credentials.
+  # Black-box recorder: synthetic shapes (SYNTH*) used only to assert redaction.
+  '''(^|/)packages/black-box-recorder/src/redact-leaks\.test\.ts$''',
+  # Context-pack redaction fixtures: fake key shapes, not credentials.
   '''(^|/)vendor/desktop-commander/test/test-jace-commander-context-pack\.js$'''
 ]
 regexes = [
