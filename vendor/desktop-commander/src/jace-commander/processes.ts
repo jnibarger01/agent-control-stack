@@ -18,6 +18,7 @@
  * interpreter (python, node, ...) can still run arbitrary code.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,8 +39,8 @@ const STREAM_CLOSE_GRACE_MS = 2_000;
 const GROUP_POLL_MS = 200;
 /** How long a finished session stays readable before it is pruned. */
 const FINISHED_RETENTION_MS = 10 * 60_000;
-/** Longest `waitMs` a read may long-poll for new output. */
-const MAX_WAIT_MS = 30_000;
+/** Longest `waitMs` a read may long-poll for new output. Must match the canonical limit in argument-schemas.ts. */
+const MAX_WAIT_MS = 60_000;
 const DENIED_BASE = new Set([
   'sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'fish', 'csh', 'tcsh', 'rbash',
   'sudo', 'su', 'doas', 'pkexec', 'env', 'busybox',
@@ -403,14 +404,43 @@ function isLowSurrogate(code: number): boolean {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
-/** True while any process still belongs to the group led by `pid` (signal 0 probes without sending). */
+/**
+ * True while any process still belongs to the group led by `pid`. A signal-0 probe alone is not enough: an unreaped
+ * zombie still answers it. In containers whose PID 1 does not reap orphans, a finished descendant would keep the
+ * session "running" forever, so zombie members are not counted. Where /proc is unavailable, the probe result stands.
+ */
 function groupAlive(pid: number): boolean {
   try {
     process.kill(-pid, 0);
-    return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
+  return groupHasLiveMember(pid) ?? true;
+}
+
+/** Scans /proc for a non-zombie member of the group; `undefined` when /proc cannot be read. Linux only. */
+export function groupHasLiveMember(pid: number): boolean | undefined {
+  let entries: string[];
+  try {
+    entries = readdirSync('/proc');
+  } catch {
+    return undefined;
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/u.test(entry)) continue;
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
+    } catch {
+      continue; // exited between the directory listing and the read
+    }
+    // Format: `pid (comm) state ppid pgrp ...`. The command name may contain spaces or parentheses, so split after the last `)`.
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    const state = fields[0];
+    const pgrp = Number(fields[2]);
+    if (pgrp === pid && state !== 'Z' && state !== 'X') return true;
+  }
+  return false;
 }
 
 /**

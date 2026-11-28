@@ -356,5 +356,14 @@ await test('deeply nested JSON cannot exhaust the stack; a secret beside it is s
   assert.match(out.text, /\[REDACTED:assignment\]/u);
 });
 
+await test('a long run of key characters without a secret word redacts in linear time', () => {
+  // The assignment key matcher was quadratic here (about 6 s at 32k characters). Linear is tens of milliseconds.
+  const started = Date.now();
+  const out = redactContext('a-'.repeat(32_000));
+  const elapsed = Date.now() - started;
+  assert.equal(out.text, 'a-'.repeat(32_000));
+  assert.ok(elapsed < 2000, `redaction took ${elapsed} ms on 64k characters`);
+});
+
 console.log(`context-pack: ${passed} passed`);
 fs.rmSync(tmp, { recursive: true, force: true });

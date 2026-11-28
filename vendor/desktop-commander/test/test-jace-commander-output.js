@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProcessRegistry, OutputBuffer } from '../dist/jace-commander/processes.js';
+import { spawn } from 'node:child_process';
+import { createProcessRegistry, groupHasLiveMember, OutputBuffer } from '../dist/jace-commander/processes.js';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jc-output-')));
 const policy = { roots: [tmp], deniedRoots: [] };
@@ -131,7 +132,7 @@ await test('timeouts kill the child and mark the session timedOut', async () => 
 await test('invalid cursors and waits are refused', async () => {
   const started = registry.start({ argv: [exe('true')], cwd: tmp }, policy);
   await assert.rejects(() => registry.output({ sessionId: started.sessionId, offset: -1 }), (error) => error.code === 'invalid_argument');
-  await assert.rejects(() => registry.output({ sessionId: started.sessionId, waitMs: 60_000 }), (error) => error.code === 'invalid_argument');
+  await assert.rejects(() => registry.output({ sessionId: started.sessionId, waitMs: 60_001 }), (error) => error.code === 'invalid_argument');
   await assert.rejects(() => registry.output({ sessionId: 'proc_missing' }), (error) => error.code === 'not_found');
   await waitForExit(started.sessionId);
 });
@@ -272,6 +273,35 @@ await test('cross-runtime contract: an astral character is two UTF-16 units and 
   assert.equal(ended.stdout, '\u{1F600}');
   assert.equal(ended.stdoutNextOffset, 2, 'UTF-16 code units, not bytes');
   assert.equal(ended.stdoutSkipped, 0);
+});
+
+await test('a zombie-only process group is not counted as live', async () => {
+  // The registry refuses shell leaders, so this orphan is created directly. Once the leader exits, the orphan is
+  // reparented to PID 1. Where PID 1 does not reap, it stays a zombie that still answers kill(-pgid, 0); the
+  // classifier must not count it. The zombie is reaped within seconds on some hosts, so the assertion runs only
+  // while the probe still sees the group.
+  const leader = spawn('/bin/sh', ['-c', 'sleep 0.2 & exit 0'], { detached: true, stdio: 'ignore' });
+  leader.unref();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  let probeSeesGroup = true;
+  try {
+    process.kill(-leader.pid, 0);
+  } catch {
+    probeSeesGroup = false;
+  }
+  if (probeSeesGroup) {
+    assert.equal(groupHasLiveMember(leader.pid), false, 'a zombie-only group was counted as live');
+  } else {
+    console.log('    note: group already reaped on this host; zombie classification not exercised');
+  }
+});
+
+await test('waitMs accepts the canonical maximum of 60000 and refuses 60001', async () => {
+  const started = registry.start({ argv: [exe('printf'), 'done\\n'], cwd: tmp, timeoutMs: 5000 }, policy);
+  await waitForExit(started.sessionId);
+  // The session has ended, so the long-poll returns at once rather than waiting out 60 s.
+  const out = await registry.output({ sessionId: started.sessionId, waitMs: 60_000 });
+  assert.equal(out.running, false);
 });
 
 console.log(`output: ${passed} passed`);

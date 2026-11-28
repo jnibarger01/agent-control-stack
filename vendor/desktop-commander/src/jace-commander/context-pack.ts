@@ -129,7 +129,9 @@ const REDACTIONS: ReadonlyArray<{ name: string; pattern: RegExp; replace?: (matc
     // The secret word must end the key, so `tokenizer = ...` and `password_hint: ...` are not matched. Quoted
     // and backslash-escaped keys and values (JSON inside a larger text) are matched; the value may not be empty.
     name: 'assignment',
-    pattern: /(\\?["']?)(\b[A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key))\1(\s*[:=]\s*)(\\?["']?)((?:\\.|[^\\\s"',;]){6,})\4/giu,
+    // The key prefix is bounded: an unbounded prefix backtracks at every position in a long run of key characters
+    // (quadratic time on input such as `a-a-a-…`). Keys longer than 128 characters before the secret word are not matched.
+    pattern: /(\\?["']?)(\b[A-Za-z0-9_.-]{0,128}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key))\1(\s*[:=]\s*)(\\?["']?)((?:\\.|[^\\\s"',;]){6,})\4/giu,
     replace: (match, quote, key, separator, valueQuote, value) => {
       // A value that is already a placeholder came from the structured pass; leave it, and do not count it again.
       if (value.startsWith('[REDACTED:')) return match;

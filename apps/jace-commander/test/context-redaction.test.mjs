@@ -19,4 +19,11 @@ const mixed = `{"token": "${secret}", "deep": ${'['.repeat(10_000)}${']'.repeat(
 const mixedOut = redactContext(mixed);
 assert.ok(!mixedOut.text.includes(secret), 'deep nesting: the secret does not survive');
 assert.match(mixedOut.text, /\[REDACTED:assignment\]/u);
+// A long run of key characters with no secret word must stay linear (the key matcher used to be quadratic).
+{
+  const started = Date.now();
+  const out = redactContext('a-'.repeat(32_000));
+  assert.equal(out.text, 'a-'.repeat(32_000));
+  assert.ok(Date.now() - started < 2000, 'key matching must be linear on 64k characters');
+}
 console.log(`context redaction: ${vectors.length} shared vectors PASS`);
