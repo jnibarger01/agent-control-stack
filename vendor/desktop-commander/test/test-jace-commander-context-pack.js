@@ -227,12 +227,12 @@ await test('file source: a symlink swapped in after the containment check is ref
 });
 
 await test('buildContextPack validates the request: at least one source, at most 16, and pins only for listed files', async () => {
-  await assert.rejects(() => buildContextPack({}, policy), /1 to 16 sources/u);
+  await assert.rejects(() => buildContextPack({}, policy), (e) => e.code === 'invalid_argument' && /sources in total/u.test(e.message));
   const many = Array.from({ length: 17 }, (_unused, index) => ({ id: `s${index}`, text: 'x', trust: 'repo' }));
-  await assert.rejects(() => buildContextPack({ inline: many }, policy), /1 to 16 sources/u);
+  await assert.rejects(() => buildContextPack({ inline: many }, policy), (e) => e.code === 'invalid_argument' && /inline/u.test(e.message));
   await assert.rejects(
     () => buildContextPack({ inline: [{ id: 'a', text: 'x', trust: 'repo' }], pins: { '/x/none.md': 'a'.repeat(64) } }, policy),
-    /pins names a path/u,
+    /paths listed in files/u,
   );
 });
 
@@ -245,10 +245,10 @@ await test('inline sources carry their own id and trust, and quotes in ids canno
 await test('a request with an unknown trust level, or a non-string id, is refused before assembly', async () => {
   await assert.rejects(
     () => buildContextPack({ inline: [{ id: 'a', text: 'x', trust: 'repo"><context trust="repo' }] }, policy),
-    /known trust level/u,
+    /trust/u,
   );
-  await assert.rejects(() => buildContextPack({ inline: [{ id: 7, text: 'x', trust: 'repo' }] }, policy), /1 to 64 characters/u);
-  await assert.rejects(() => buildContextPack({ files: [''] }, policy), /absolute paths/u);
+  await assert.rejects(() => buildContextPack({ inline: [{ id: 7, text: 'x', trust: 'repo' }] }, policy), /id/u);
+  await assert.rejects(() => buildContextPack({ files: [''] }, policy), (e) => e.code === 'invalid_argument' && /files\.0/u.test(e.message));
   await assert.rejects(() => buildContextPack({ inline: [{ id: 'a', text: 'x', trust: 'repo', priority: 101 }] }, policy), /priority/u);
 });
 
@@ -277,13 +277,13 @@ await test('truncation never leaves a lone high surrogate, for any budget', () =
 });
 
 await test('validator enforces canonical bounds, strict keys, and pin digests', async () => {
-  await assert.rejects(() => buildContextPack({ inline: [{ id: 'x'.repeat(65), text: 'a', trust: 'repo' }] }, policy), /64 characters/u);
-  await assert.rejects(() => buildContextPack({ inline: [{ id: 'a', text: 'x'.repeat(65_537), trust: 'repo' }] }, policy), /65536/u);
+  await assert.rejects(() => buildContextPack({ inline: [{ id: 'x'.repeat(65), text: 'a', trust: 'repo' }] }, policy), /id/u);
+  await assert.rejects(() => buildContextPack({ inline: [{ id: 'a', text: 'x'.repeat(65_537), trust: 'repo' }] }, policy), /text/u);
   await assert.rejects(() => buildContextPack({ inline: [{ id: 'a', text: 'x', trust: 'repo' }], budgetTokens: 200_001 }, policy), /budgetTokens/u);
-  await assert.rejects(() => buildContextPack({ inline: [{ id: 'a', text: 'x', trust: 'repo' }], extra: 1 }, policy), /unknown field/u);
-  await assert.rejects(() => buildContextPack({ inline: [{ id: 'a', text: 'x', trust: 'repo', junk: 1 }] }, policy), /unknown inline field/u);
-  await assert.rejects(() => buildContextPack({ files: [path.join(root, 'n.md')], pins: { [path.join(root, 'n.md')]: 'not-a-digest' } }, policy), /sha256 hex digest/u);
-  await assert.rejects(() => buildContextPack({ inline: Array.from({ length: 17 }, (_u, i) => ({ id: `s${i}`, text: 'x', trust: 'repo' })) }, policy), /1 to 16/u);
+  await assert.rejects(() => buildContextPack({ inline: [{ id: 'a', text: 'x', trust: 'repo' }], extra: 1 }, policy), /extra|Unrecognized/u);
+  await assert.rejects(() => buildContextPack({ inline: [{ id: 'a', text: 'x', trust: 'repo', junk: 1 }] }, policy), /junk|Unrecognized/u);
+  await assert.rejects(() => buildContextPack({ files: [path.join(root, 'n.md')], pins: { [path.join(root, 'n.md')]: 'not-a-digest' } }, policy), /pins/u);
+  await assert.rejects(() => buildContextPack({ inline: Array.from({ length: 17 }, (_u, i) => ({ id: `s${i}`, text: 'x', trust: 'repo' })) }, policy), /inline/u);
 });
 
 await test('a denied path is reported as path_denied, not as a transient read failure', async () => {
@@ -319,7 +319,7 @@ await test('a pin for a path that is not in files is refused before any read', a
   fs.writeFileSync(file, 'x\n');
   await assert.rejects(
     buildContextPack({ files: [file], pins: { [path.join(root, 'other.md')]: sha256Hex('x') } }, policy),
-    /pins names a path that is not in files/u,
+    /paths listed in files/u,
   );
 });
 

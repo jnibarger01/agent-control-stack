@@ -24,6 +24,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { openContained, type JcFsPolicy, type OpenedPath } from "./filesystem.js";
 import { IntegrationError } from "./integrations.js";
+import { JC_TOOL_ARGUMENT_SCHEMAS } from './argument-schemas.generated.js';
 
 export const CONTEXT_PACK_VERSION = "jc.context-pack.v1";
 export const CONTEXT_TRUST_LEVELS = Object.freeze(["operator", "repo", "tool-output", "external"] as const);
@@ -495,79 +496,16 @@ function isCanonicalAbsolutePath(value: unknown): value is string {
   );
 }
 
-/** Rejects anything outside the canonical request shape before it reaches assembly or attributes. */
-const REQUEST_KEYS = new Set(["files", "pins", "fileTrust", "inline", "budgetTokens"]);
-const INLINE_KEYS = new Set(["id", "text", "trust", "priority"]);
-
+/**
+ * Validates the request against the canonical context_pack schema (the generated mirror of
+ * packages/jc-tool-manifest) before any source is read. There is no separate hand-written definition.
+ */
 function assertContextRequest(request: ContextPackRequest): void {
-  for (const key of Object.keys(request)) {
-    if (!REQUEST_KEYS.has(key)) throw new IntegrationError("invalid_argument", `unknown field: ${key}`);
-  }
-  const isTrust = (value: unknown) => (CONTEXT_TRUST_LEVELS as readonly unknown[]).includes(value);
-  // Shape before content: the ids below spread and map these fields, so a malformed value must be invalid_argument, not a TypeError.
-  if (
-    request.files !== undefined &&
-    (!Array.isArray(request.files) || request.files.some((file) => !isCanonicalAbsolutePath(file)))
-  ) {
-    throw new IntegrationError(
-      "invalid_argument",
-      "files must be a list of absolute paths (at most 4096 characters, no NUL)"
-    );
-  }
-  if (
-    request.inline !== undefined &&
-    (!Array.isArray(request.inline) || request.inline.some((item) => typeof item !== "object" || item === null))
-  ) {
-    throw new IntegrationError("invalid_argument", "inline must be a list of source objects");
-  }
-  if (
-    request.pins !== undefined &&
-    (typeof request.pins !== "object" || request.pins === null || Array.isArray(request.pins))
-  ) {
-    throw new IntegrationError("invalid_argument", "pins must be an object of path to sha256 digest");
-  }
-  const ids = [...(request.files ?? []), ...(request.inline ?? []).map((item) => item.id)];
-  if (new Set(ids).size !== ids.length)
-    throw new IntegrationError("invalid_argument", "source ids must be unique across files and inline");
-  const total = (request.files?.length ?? 0) + (request.inline?.length ?? 0);
-  if (total < 1 || total > MAX_SOURCES)
-    throw new IntegrationError("invalid_argument", `files and inline must hold 1 to ${MAX_SOURCES} sources in total`);
-  if (
-    request.budgetTokens !== undefined &&
-    (!Number.isInteger(request.budgetTokens) || request.budgetTokens < 1 || request.budgetTokens > 200_000)
-  ) {
-    throw new IntegrationError("invalid_argument", "budgetTokens must be an integer from 1 to 200000");
-  }
-  for (const [pinned, digest] of Object.entries(request.pins ?? {})) {
-    if (typeof digest !== "string" || !/^[a-f0-9]{64}$/u.test(digest))
-      throw new IntegrationError("invalid_argument", `pin for ${pinned} must be a sha256 hex digest`);
-    if (!(request.files ?? []).includes(pinned))
-      throw new IntegrationError("invalid_argument", `pins names a path that is not in files: ${pinned}`);
-  }
-  if (request.fileTrust !== undefined && !isTrust(request.fileTrust))
-    throw new IntegrationError("invalid_argument", "fileTrust is not a known trust level");
-  for (const item of request.inline ?? []) {
-    for (const key of Object.keys(item)) {
-      if (!INLINE_KEYS.has(key)) throw new IntegrationError("invalid_argument", `unknown inline field: ${key}`);
-    }
-    if (
-      typeof item.id !== "string" ||
-      item.id.length === 0 ||
-      item.id.length > 64 ||
-      typeof item.text !== "string" ||
-      !isTrust(item.trust)
-    ) {
-      throw new IntegrationError(
-        "invalid_argument",
-        "inline entries need an id of 1 to 64 characters, text, and a known trust level"
-      );
-    }
-    if (item.text.length > 65_536)
-      throw new IntegrationError("invalid_argument", "inline text is limited to 65536 characters");
-    if (item.priority !== undefined && (!Number.isInteger(item.priority) || item.priority < 0 || item.priority > 100)) {
-      throw new IntegrationError("invalid_argument", "inline priority must be an integer from 0 to 100");
-    }
-  }
+  const parsed = JC_TOOL_ARGUMENT_SCHEMAS.context_pack!.safeParse(request);
+  if (parsed.success) return;
+  const issue = parsed.error.issues[0];
+  const where = issue && issue.path.length > 0 ? issue.path.join('.') : 'arguments';
+  throw new IntegrationError('invalid_argument', `${where}: ${issue?.message ?? 'invalid context_pack arguments'}`);
 }
 
 export async function buildContextPack(request: ContextPackRequest, policy: JcFsPolicy): Promise<ContextPack> {
