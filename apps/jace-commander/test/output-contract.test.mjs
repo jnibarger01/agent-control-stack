@@ -26,6 +26,17 @@ try {
   assert.equal(big.stdoutSkipped, 300000 - 262144);
   assert.equal(big.stdout.length, 262144);
   assert.equal(big.truncated, true);
+  // Finished sessions stay readable for ten minutes, then expire (vendor parity). The clock is moved forward, not waited on.
+  const kept = registry.list('alice').processes.filter((p) => p.sessionId === emoji.sessionId);
+  assert.equal(kept.length, 1, 'a finished session is listed inside its retention window');
+  const realNow = Date.now;
+  Date.now = () => realNow() + 11 * 60_000;
+  try {
+    assert.equal(registry.list('alice').processes.some((p) => p.sessionId === emoji.sessionId), false, 'expired after retention');
+    await assert.rejects(registry.read({ sessionId: emoji.sessionId }, 'alice'), /not found|session/i);
+  } finally {
+    Date.now = realNow;
+  }
   console.log('output contract: UTF-16 cursors and skipped counts PASS');
 } finally {
   registry.close();

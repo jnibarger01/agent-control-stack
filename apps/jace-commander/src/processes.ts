@@ -18,6 +18,8 @@ import { IntegrationError } from './integrations.js';
 
 const MAX_OUTPUT = 256 * 1024;
 const MAX_SESSIONS = 32;
+/** Finished sessions stay readable this long, then expire (matches the vendor runtime). */
+const FINISHED_RETENTION_MS = 10 * 60_000;
 const KILL_GRACE_MS = 1000;
 const QUIET_MS = 150;
 const DENIED_BASE = new Set(['sh','bash','dash','zsh','ksh','mksh','ash','fish','csh','tcsh','rbash','sudo','su','doas','pkexec','env','busybox']);
@@ -54,7 +56,7 @@ function isLowSurrogate(code: number): boolean { return code >= 0xdc00 && code <
 interface Session {
   sessionId: string; pid: number; argv: string[]; cwd: string; owner: string;
   stdout: OutputBuffer; stderr: OutputBuffer; exitCode: number | null; signal: string | null;
-  done: boolean; child: ChildProcess; timer: NodeJS.Timeout;
+  done: boolean; finishedAt?: number; child: ChildProcess; timer: NodeJS.Timeout;
   /** Host PID and start time of the sandbox PID-namespace init (bubblewrap --info-fd). */
   sandboxPid?: number; sandboxStart?: string;
 }
@@ -105,6 +107,11 @@ function environment(value: unknown): NodeJS.ProcessEnv {
 }
 export function createProcessRegistry(options: { shells?: readonly string[] } = {}): ProcessRegistry {
   const sessions = new Map<string,Session>();
+  function prune(now: number): void {
+    for (const [id, s] of sessions) {
+      if (s.done && s.finishedAt !== undefined && now - s.finishedAt > FINISHED_RETENTION_MS) sessions.delete(id);
+    }
+  }
   const shells = options.shells ?? ['/bin/bash'];
   function find(id: unknown, owner = 'stdio'): Session {
     const s = sessions.get(String(id ?? ''));
@@ -128,6 +135,7 @@ export function createProcessRegistry(options: { shells?: readonly string[] } = 
     const sandboxed = sandboxArgv(policy.workload.policy, argv, cwd, isolated ? { infoFd: 3 } : {});
     // The sandbox has a private /tmp; never point a workload at a host temp dir.
     const workloadEnv = policy.workload.policy.isolation === 'bwrap' ? { ...env, TMPDIR: '/tmp' } : env;
+    prune(Date.now());
     if (sessions.size >= MAX_SESSIONS) {
       const finished = [...sessions.values()].find((s) => s.done);
       if (!finished) throw new IntegrationError('too_many_processes','at most 32 managed processes may run at once');
@@ -151,15 +159,16 @@ export function createProcessRegistry(options: { shells?: readonly string[] } = 
       });
       infoStream?.on('error',()=>{});
     }
-    child.on('error',()=>{s.done=true;s.exitCode=-1;clearTimeout(s.timer);});
+    child.on('error',()=>{s.done=true;s.finishedAt=Date.now();s.exitCode=-1;clearTimeout(s.timer);});
     // The moment bubblewrap itself exits, take down its whole PID namespace:
     // a workload must never survive (or keep running unobserved after) its session.
     child.on('exit',()=>{killSandboxNamespace(s.sandboxPid,s.sandboxStart);});
-    child.on('close',(code,signal)=>{s.stdout.finish();s.stderr.finish();killSandboxNamespace(s.sandboxPid,s.sandboxStart); try { process.kill(-s.pid,'SIGKILL'); } catch { /* group already gone */ } s.done=true;s.exitCode=code;s.signal=signal;clearTimeout(s.timer);});
+    child.on('close',(code,signal)=>{s.stdout.finish();s.stderr.finish();killSandboxNamespace(s.sandboxPid,s.sandboxStart); try { process.kill(-s.pid,'SIGKILL'); } catch { /* group already gone */ } s.done=true;s.finishedAt=Date.now();s.exitCode=code;s.signal=signal;clearTimeout(s.timer);});
     sessions.set(s.sessionId,s);
     return s;
   }
   function output(args: Record<string,unknown>,owner?: string): Record<string,unknown> {
+    prune(Date.now());
     const s=find(args.sessionId,owner);
     const out=s.stdout.read(integer(args.stdoutOffset ?? args.offset,0,Number.MAX_SAFE_INTEGER,0));
     const err=s.stderr.read(integer(args.stderrOffset ?? args.offset,0,Number.MAX_SAFE_INTEGER,0));
@@ -234,7 +243,7 @@ export function createProcessRegistry(options: { shells?: readonly string[] } = 
       return output({sessionId:s.sessionId,stdoutOffset,stderrOffset},owner);
     },
     read,output,
-    list(owner='stdio') { return {processes:[...sessions.values()].filter((s)=>s.owner===owner).map((s)=>({
+    list(owner='stdio') { prune(Date.now()); return {processes:[...sessions.values()].filter((s)=>s.owner===owner).map((s)=>({
       sessionId:s.sessionId,pid:s.pid,cwd:s.cwd,argv:s.argv,exitCode:s.exitCode,signal:s.signal,running:!s.done}))}; },
     async kill(args,owner='stdio') {
       const s=[...sessions.values()].find((s)=>s.owner===owner && (s.sessionId===args.sessionId || (typeof args.pid==='number' && s.pid===args.pid)));
