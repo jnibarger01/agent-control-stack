@@ -13,6 +13,7 @@ import {
   sha256Hex,
 } from '../dist/jace-commander/context-pack.js';
 import { setJcFsRaceHookForTests } from '../dist/jace-commander/filesystem.js';
+import { loadRedactionVectors } from '../../../tests/fixtures/jc-context-redaction.mjs';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jc-context-')));
 const root = path.join(tmp, 'repo');
@@ -334,7 +335,7 @@ await test('a relative file path is refused as invalid_argument in standalone ca
 });
 
 // Shared redaction vectors: the same file drives apps/jace-commander/test/context-redaction.test.mjs.
-const redactionVectors = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/jc-context-redaction.json', import.meta.url), 'utf8')).vectors;
+const redactionVectors = loadRedactionVectors(JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/jc-context-redaction.json', import.meta.url), 'utf8')));
 await test('shared redaction vectors: quoted, escaped and nested JSON secrets are redacted; false positives are not', () => {
   for (const v of redactionVectors) {
     const r = redactContext(v.input);
