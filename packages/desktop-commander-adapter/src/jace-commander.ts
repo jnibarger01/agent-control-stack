@@ -396,6 +396,22 @@ export const JACE_COMMANDER_APPROVAL_SUMMARY_BUILDERS: Readonly<Record<string, S
     remote: str(args.remote) ?? "default",
     branch: str(args.branch) ?? "current",
     expectedHead: str(args.expectedHead)
+  }),
+  // Herdr prompts may contain secrets: show only size and digest, never text.
+  herdr_prompt: (args) => ({
+    terminal: str(args.terminal),
+    inputBytes: Buffer.byteLength(str(args.text) ?? "", "utf8"),
+    inputSha256: sha256Hex(str(args.text) ?? ""),
+    ...(args.wait === true ? { wait: true } : {})
+  }),
+  // Agent/task/model describe what will be started; task text is digest-only.
+  herdr_orchestrate: (args) => ({
+    agent: str(args.agent) ?? "claude",
+    ...(typeof args.model === "string" ? { model: args.model } : {}),
+    taskBytes: Buffer.byteLength(str(args.task) ?? "", "utf8"),
+    taskSha256: sha256Hex(str(args.task) ?? ""),
+    ...(typeof args.cwd === "string" ? { cwd: pathText(args.cwd) } : {}),
+    ...(typeof args.name === "string" ? { name: args.name } : {})
   })
 });
 

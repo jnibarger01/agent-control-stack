@@ -42,7 +42,9 @@ describe("Jace Commander approval-gated tools (manifest-derived)", () => {
         "move_file",
         "privileged_exec",
         "start_process",
-        "write_file"
+        "write_file",
+        "herdr_prompt",
+        "herdr_orchestrate"
       ].sort()
     );
     for (const tool of GATED) {
