@@ -17,12 +17,19 @@
  *     opened inode's path is contained again), so a file swapped for a
  *     symlink between the walk and the read is skipped, not followed.
  */
-import { randomBytes } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { containJcPath, jcWalkGuard, openContained, readdirNoFollow, type JcFsPolicy, type JcWalkGuard } from './filesystem.js';
-import { IntegrationError } from './integrations.js';
+import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
+import fs from "node:fs/promises";
+import path from "node:path";
+import {
+  containJcPath,
+  jcWalkGuard,
+  openContained,
+  readdirNoFollow,
+  type JcFsPolicy,
+  type JcWalkGuard
+} from "./filesystem.js";
+import { IntegrationError } from "./integrations.js";
 
 export const JC_SEARCH_LIMITS = Object.freeze({
   maxPatternLength: 256,
@@ -31,10 +38,10 @@ export const JC_SEARCH_LIMITS = Object.freeze({
   maxStoredHits: 500,
   maxFilesScanned: 10_000,
   maxFileBytes: 1024 * 1024,
-  snippet: 160,
+  snippet: 160
 });
 
-const SKIP_DIRS = new Set(['node_modules', '.git']);
+const SKIP_DIRS = new Set(["node_modules", ".git"]);
 
 export interface SearchHit {
   path: string;
@@ -45,7 +52,7 @@ export interface SearchHit {
 interface SearchSession {
   searchId: string;
   root: string;
-  mode: 'filename' | 'content';
+  mode: "filename" | "content";
   scanned: number;
   matched: number;
   done: boolean;
@@ -64,35 +71,38 @@ export interface SearchRegistry {
 
 function pageLimit(value: unknown): number {
   if (value === undefined) return JC_SEARCH_LIMITS.defaultPage;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > JC_SEARCH_LIMITS.maxPage) {
-    throw new IntegrationError('invalid_argument', 'limit must be an integer from 1 to 100');
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > JC_SEARCH_LIMITS.maxPage) {
+    throw new IntegrationError("invalid_argument", "limit must be an integer from 1 to 100");
   }
   return value;
 }
 
 function compilePattern(pattern: unknown, regex: unknown, caseSensitive: unknown): RegExp {
-  if (typeof pattern !== 'string' || pattern.length < 1 || pattern.length > JC_SEARCH_LIMITS.maxPatternLength) {
-    throw new IntegrationError('invalid_argument', 'pattern must be a non-empty bounded string');
+  if (typeof pattern !== "string" || pattern.length < 1 || pattern.length > JC_SEARCH_LIMITS.maxPatternLength) {
+    throw new IntegrationError("invalid_argument", "pattern must be a non-empty bounded string");
   }
-  const flags = caseSensitive === false ? 'i' : '';
-  const source = regex === true ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const flags = caseSensitive === false ? "i" : "";
+  const source = regex === true ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (regex === true && /(\([^)]*[+*][^)]*\))[+*{]/.test(pattern)) {
-    throw new IntegrationError('invalid_argument', 'pattern is too expensive');
+    throw new IntegrationError("invalid_argument", "pattern is too expensive");
   }
   try {
     return new RegExp(source, flags);
   } catch {
-    throw new IntegrationError('invalid_argument', 'pattern is not a valid regular expression');
+    throw new IntegrationError("invalid_argument", "pattern is not a valid regular expression");
   }
 }
 
 function fileFilter(filter: unknown, caseSensitive: unknown): RegExp | undefined {
   if (filter === undefined) return undefined;
-  if (typeof filter !== 'string' || filter.length < 1 || filter.length > 128) {
-    throw new IntegrationError('invalid_argument', 'fileFilter must be a bounded glob');
+  if (typeof filter !== "string" || filter.length < 1 || filter.length > 128) {
+    throw new IntegrationError("invalid_argument", "fileFilter must be a bounded glob");
   }
-  const source = `^${filter.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`;
-  return new RegExp(source, caseSensitive === false ? 'i' : '');
+  const source = `^${filter
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".")}$`;
+  return new RegExp(source, caseSensitive === false ? "i" : "");
 }
 
 function snippet(line: string): string {
@@ -114,7 +124,7 @@ function page(session: SearchSession, limit: number): Record<string, unknown> {
     cancelled: session.cancelled,
     returned: results.length,
     hasMore: session.delivered < session.results.length || !session.done,
-    results,
+    results
   };
 }
 
@@ -130,7 +140,7 @@ export function createSearchRegistry(): SearchRegistry {
     }
     try {
       if (!opened.stats.isFile() || opened.stats.size > JC_SEARCH_LIMITS.maxFileBytes) return undefined;
-      return await opened.handle.readFile({ encoding: 'utf8' });
+      return await opened.handle.readFile({ encoding: "utf8" });
     } catch {
       return undefined;
     } finally {
@@ -143,12 +153,17 @@ export function createSearchRegistry(): SearchRegistry {
     session: SearchSession,
     matcher: RegExp,
     names: RegExp | undefined,
-    mode: 'filename' | 'content',
+    mode: "filename" | "content",
     policy: JcFsPolicy,
-    guard: JcWalkGuard,
+    guard: JcWalkGuard
   ): Promise<void> {
-    if (session.cancelled || session.results.length >= JC_SEARCH_LIMITS.maxStoredHits || session.scanned >= JC_SEARCH_LIMITS.maxFilesScanned) {
-      session.truncated = session.results.length >= JC_SEARCH_LIMITS.maxStoredHits || session.scanned >= JC_SEARCH_LIMITS.maxFilesScanned;
+    if (
+      session.cancelled ||
+      session.results.length >= JC_SEARCH_LIMITS.maxStoredHits ||
+      session.scanned >= JC_SEARCH_LIMITS.maxFilesScanned
+    ) {
+      session.truncated =
+        session.results.length >= JC_SEARCH_LIMITS.maxStoredHits || session.scanned >= JC_SEARCH_LIMITS.maxFilesScanned;
       return;
     }
     let entries: string[];
@@ -159,7 +174,11 @@ export function createSearchRegistry(): SearchRegistry {
       return;
     }
     for (const name of entries) {
-      if (session.cancelled || session.results.length >= JC_SEARCH_LIMITS.maxStoredHits || session.scanned >= JC_SEARCH_LIMITS.maxFilesScanned) {
+      if (
+        session.cancelled ||
+        session.results.length >= JC_SEARCH_LIMITS.maxStoredHits ||
+        session.scanned >= JC_SEARCH_LIMITS.maxFilesScanned
+      ) {
         session.truncated = true;
         return;
       }
@@ -193,20 +212,20 @@ export function createSearchRegistry(): SearchRegistry {
       if (!stats.isFile()) continue;
       session.scanned += 1;
       if (names && !names.test(name)) continue;
-      if (mode === 'filename') {
+      if (mode === "filename") {
         if (matcher.test(name)) session.results.push({ path: full });
         continue;
       }
       if (stats.size > JC_SEARCH_LIMITS.maxFileBytes) continue;
       const text = await readContainedText(full, policy);
-      if (text === undefined || text.includes('\0')) continue;
+      if (text === undefined || text.includes("\0")) continue;
       const lines = text.split(/\n/);
       for (let index = 0; index < lines.length; index += 1) {
         if (session.results.length >= JC_SEARCH_LIMITS.maxStoredHits) {
           session.truncated = true;
           return;
         }
-        const line = lines[index] ?? '';
+        const line = lines[index] ?? "";
         if (!matcher.test(line)) continue;
         session.results.push({ path: full, line: index + 1, text: snippet(line) });
       }
@@ -217,16 +236,17 @@ export function createSearchRegistry(): SearchRegistry {
     async start(args, policy) {
       const root = containJcPath(args.path, policy);
       const info = await fs.stat(root);
-      if (!info.isDirectory()) throw new IntegrationError('invalid_argument', 'search path must be a directory');
-      const mode = args.mode === 'filename' || args.mode === 'content' ? args.mode : undefined;
-      if (!mode) throw new IntegrationError('invalid_argument', 'mode must be filename or content');
-      const matcher = mode === 'filename' && args.regex !== true
-        ? fileFilter(args.pattern, args.caseSensitive)
-        : compilePattern(args.pattern, args.regex, args.caseSensitive);
-      if (!matcher) throw new IntegrationError('invalid_argument', 'pattern is required');
+      if (!info.isDirectory()) throw new IntegrationError("invalid_argument", "search path must be a directory");
+      const mode = args.mode === "filename" || args.mode === "content" ? args.mode : undefined;
+      if (!mode) throw new IntegrationError("invalid_argument", "mode must be filename or content");
+      const matcher =
+        mode === "filename" && args.regex !== true
+          ? fileFilter(args.pattern, args.caseSensitive)
+          : compilePattern(args.pattern, args.regex, args.caseSensitive);
+      if (!matcher) throw new IntegrationError("invalid_argument", "pattern is required");
       const names = fileFilter(args.fileFilter, args.caseSensitive);
       const session: SearchSession = {
-        searchId: `srch_${randomBytes(8).toString('hex')}`,
+        searchId: `srch_${randomBytes(8).toString("hex")}`,
         root,
         mode,
         scanned: 0,
@@ -235,7 +255,7 @@ export function createSearchRegistry(): SearchRegistry {
         truncated: false,
         cancelled: false,
         delivered: 0,
-        results: [],
+        results: []
       };
       sessions.set(session.searchId, session);
       if (sessions.size > 32) {
@@ -249,9 +269,9 @@ export function createSearchRegistry(): SearchRegistry {
     },
     more(args) {
       const id = args.searchId;
-      if (typeof id !== 'string') throw new IntegrationError('invalid_argument', 'searchId is required');
+      if (typeof id !== "string") throw new IntegrationError("invalid_argument", "searchId is required");
       const session = sessions.get(id);
-      if (!session) throw new IntegrationError('not_found', 'search not found');
+      if (!session) throw new IntegrationError("not_found", "search not found");
       return page(session, pageLimit(args.limit));
     },
     list() {
@@ -264,18 +284,18 @@ export function createSearchRegistry(): SearchRegistry {
           matched: session.matched,
           done: session.done,
           truncated: session.truncated,
-          cancelled: session.cancelled,
-        })),
+          cancelled: session.cancelled
+        }))
       };
     },
     stop(args) {
       const id = args.searchId;
-      if (typeof id !== 'string') throw new IntegrationError('invalid_argument', 'searchId is required');
+      if (typeof id !== "string") throw new IntegrationError("invalid_argument", "searchId is required");
       const session = sessions.get(id);
-      if (!session) throw new IntegrationError('not_found', 'search not found');
+      if (!session) throw new IntegrationError("not_found", "search not found");
       session.cancelled = true;
       session.done = true;
       return { searchId: session.searchId, cancelled: true };
-    },
+    }
   };
 }

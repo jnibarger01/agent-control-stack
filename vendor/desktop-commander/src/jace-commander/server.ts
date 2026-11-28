@@ -24,14 +24,21 @@
  *                      would still verify an ACS capability: standalone has no
  *                      ACS in front of it, so there is nothing to approve with.
  */
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import type { JcConfig } from './config.js';
-import { FileNonceStore, JC_TOOL_POLICIES, JcAuthorizationError, JcCapabilityVerifier, type JcAuthorization } from './contract.js';
-import { acsAccessToken } from './device-login.js';
+import { buildContextPack } from "./context-pack.js";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { JcConfig } from "./config.js";
+import {
+  FileNonceStore,
+  JC_TOOL_POLICIES,
+  JcAuthorizationError,
+  JcCapabilityVerifier,
+  type JcAuthorization
+} from "./contract.js";
+import { acsAccessToken } from "./device-login.js";
 import {
   IntegrationError,
   acsReadUrl,
@@ -45,22 +52,35 @@ import {
   type AcsView,
   type MissionInput,
   type SwarmView,
-  type VisualizerView,
-} from './integrations.js';
-import { JsonlTraceChain, readTraceFile, verifyChain } from './looptrace.js';
-import { checkPolicyConstraints, defaultAcsModes, loadJcPolicy, type JcPolicyLoad } from './local-policy.js';
-import { ApproverClient, ApproverUnavailable, type AuthorizeReply } from './approver-client.js';
-import { JcLocalTokenError, JcLocalTokenVerifier, type JcLocalAuthorization } from './local-token.js';
-import { jcConfigView, jcDoctor, jcPing } from './doctor.js';
-import { buildContextPack } from './context-pack.js';
-import { defaultDeniedRoots, getFileInfo, listDirectory, readFile, readMultipleFiles, type JcFsPolicy } from './filesystem.js';
-import { gitAdd, gitBranch, gitCommit, gitDiff, gitFetch, gitLog, gitPush, gitShow, gitStatus } from './git-ops.js';
-import { createDirectory, editBlock, moveFile, writeFile } from './mutations.js';
-import { createProcessRegistry } from './processes.js';
-import { createSearchRegistry } from './search.js';
-import { invokePrivilegedHelper, privilegedHelperAvailable } from './privileged-client.js';
-import { JC_PROVIDER_IDS, assertProviderCoverage, collectProviderHealth, type JcAcsMode, type JcProviderId, type JcProviderProbe } from './providers.js';
-import { MirrorOutbox, type MirrorSender } from './mirror-outbox.js';
+  type VisualizerView
+} from "./integrations.js";
+import { JsonlTraceChain, readTraceFile, verifyChain } from "./looptrace.js";
+import { checkPolicyConstraints, defaultAcsModes, loadJcPolicy, type JcPolicyLoad } from "./local-policy.js";
+import { ApproverClient, ApproverUnavailable, type AuthorizeReply } from "./approver-client.js";
+import { JcLocalTokenError, JcLocalTokenVerifier, type JcLocalAuthorization } from "./local-token.js";
+import { jcConfigView, jcDoctor, jcPing } from "./doctor.js";
+import {
+  defaultDeniedRoots,
+  getFileInfo,
+  listDirectory,
+  readFile,
+  readMultipleFiles,
+  type JcFsPolicy
+} from "./filesystem.js";
+import { gitAdd, gitBranch, gitCommit, gitDiff, gitFetch, gitLog, gitPush, gitShow, gitStatus } from "./git-ops.js";
+import { createDirectory, editBlock, moveFile, writeFile } from "./mutations.js";
+import { createProcessRegistry } from "./processes.js";
+import { createSearchRegistry } from "./search.js";
+import { invokePrivilegedHelper, privilegedHelperAvailable } from "./privileged-client.js";
+import {
+  JC_PROVIDER_IDS,
+  assertProviderCoverage,
+  collectProviderHealth,
+  type JcAcsMode,
+  type JcProviderId,
+  type JcProviderProbe
+} from "./providers.js";
+import { MirrorOutbox, type MirrorSender } from "./mirror-outbox.js";
 import {
   JC_DEFAULT_CLASS_DECISIONS,
   createAuthorizerResolver,
@@ -68,11 +88,11 @@ import {
   type JcAuthorizerTable,
   type JcClassDecisions,
   type JcPreset,
-  type JcRoute,
-} from './authorizers.js';
-import { JC_TOOLS } from './tool-descriptors.js';
+  type JcRoute
+} from "./authorizers.js";
+import { JC_TOOLS } from "./tool-descriptors.js";
 export { JC_TOOLS };
-import { VERSION } from '../version.js';
+import { VERSION } from "../version.js";
 
 export type JcMode = JcPreset;
 
@@ -88,48 +108,58 @@ export interface JcServerDeps {
   /** Overrides how the trace mirror ships batches (tests). Mirroring is local-preset only. */
   mirrorSender?: MirrorSender;
   /** Overrides the approverd client the `local` preset builds from config (tests). */
-  approver?: { authorize(tool: string, args: Record<string, unknown>): Promise<AuthorizeReply>; ping(): Promise<{ runtimeId: string; keyId: string }> };
+  approver?: {
+    authorize(tool: string, args: Record<string, unknown>): Promise<AuthorizeReply>;
+    ping(): Promise<{ runtimeId: string; keyId: string }>;
+  };
   fetchImpl?: typeof fetch;
   invokeHelper?: typeof invokePrivilegedHelper;
   helperAvailable?: typeof privilegedHelperAvailable;
   now?: () => number;
 }
 
-
 type ToolResult = {
-  content: Array<{ type: 'text'; text: string }>;
+  content: Array<{ type: "text"; text: string }>;
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
   _meta?: Record<string, unknown>;
 };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function ok(value: unknown, meta?: Record<string, unknown>): ToolResult {
   return {
-    content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
     // Machine-readable copy: the CLI's --json and MCP clients read this
     // instead of parsing the text block.
     ...(isPlainRecord(value) ? { structuredContent: value } : {}),
-    ...(meta ? { _meta: meta } : {}),
+    ...(meta ? { _meta: meta } : {})
   };
 }
 
 function fail(code: string, message: string, meta?: Record<string, unknown>): ToolResult {
   const error = { code, message };
-  return { content: [{ type: 'text', text: JSON.stringify({ error }) }], structuredContent: { error }, isError: true, ...(meta ? { _meta: meta } : {}) };
+  return {
+    content: [{ type: "text", text: JSON.stringify({ error }) }],
+    structuredContent: { error },
+    isError: true,
+    ...(meta ? { _meta: meta } : {})
+  };
 }
 
 function argsHash(args: unknown): string {
-  return crypto.createHash('sha256').update(JSON.stringify(args ?? {}), 'utf8').digest('hex');
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify(args ?? {}), "utf8")
+    .digest("hex");
 }
 
 export function assertToolPolicyCoverage(): void {
   const registered = JC_TOOLS.map((tool) => tool.name).sort();
   const governed = Object.keys(JC_TOOL_POLICIES).sort();
-  if (registered.join(',') !== governed.join(',')) {
+  if (registered.join(",") !== governed.join(",")) {
     throw new Error(`jace-commander tool/policy drift: tools=[${registered}] policies=[${governed}]`);
   }
 }
@@ -138,7 +168,7 @@ export function assertToolPolicyCoverage(): void {
 export function assertHandlerCoverage(handlerNames: readonly string[]): void {
   const expected = JC_TOOLS.map((tool) => tool.name).sort();
   const actual = [...handlerNames].sort();
-  if (expected.join(',') !== actual.join(',')) {
+  if (expected.join(",") !== actual.join(",")) {
     throw new Error(`jace-commander tool/handler drift: tools=[${expected}] handlers=[${actual}]`);
   }
 }
@@ -154,16 +184,16 @@ export function callerPrincipal(meta: Record<string, unknown> | undefined, trust
   // Over direct stdio the client writes _meta itself, so it is only believed when the bridge says it stamped it.
   if (!trusted) return undefined;
   const gateway = meta?.gateway;
-  if (!gateway || typeof gateway !== 'object') return undefined;
+  if (!gateway || typeof gateway !== "object") return undefined;
   const { sub, client_id: clientId } = gateway as Record<string, unknown>;
-  if (typeof sub !== 'string' || sub.length === 0 || sub.length > 200) return undefined;
-  const client = typeof clientId === 'string' ? clientId.slice(0, 100) : '';
+  if (typeof sub !== "string" || sub.length === 0 || sub.length > 200) return undefined;
+  const client = typeof clientId === "string" ? clientId.slice(0, 100) : "";
   return `${sub}|${client}`;
 }
 
 /** Tool names served in standalone mode, derived from the manifest. */
 export const JC_STANDALONE_TOOL_NAMES: readonly string[] = Object.freeze(
-  JC_TOOLS.map((tool) => tool.name).filter((name) => jcStandaloneToolAllowed(name)),
+  JC_TOOLS.map((tool) => tool.name).filter((name) => jcStandaloneToolAllowed(name))
 );
 
 export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDeps = {}): Server {
@@ -174,58 +204,70 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
   const helperAvailable = deps.helperAvailable ?? privilegedHelperAvailable;
   const helperOptions = { sudoPath: config.sudoPath, helperPath: config.privilegedHelperPath };
   // The policy applies to the `local` preset only; managed/standalone never read it (parity).
-  const policy: JcPolicyLoad | undefined = mode === 'local'
-    ? (deps.policy ?? loadJcPolicy({
-      systemPath: config.policyPath,
-      systemPathExplicit: config.policyPathExplicit,
-      userPath: config.policyUserPath,
-      unsafeDev: config.policyUnsafeDev,
-      requireImmutable: !deps.skipPolicyImmutability,
-      baseFsRoots: config.fsRoots,
-    }))
-    : undefined;
-  const resolver = createAuthorizerResolver(mode, deps.authorizerTable ?? (mode === 'local' ? policy?.effective.authorizerTable : undefined));
+  const policy: JcPolicyLoad | undefined =
+    mode === "local"
+      ? (deps.policy ??
+        loadJcPolicy({
+          systemPath: config.policyPath,
+          systemPathExplicit: config.policyPathExplicit,
+          userPath: config.policyUserPath,
+          unsafeDev: config.policyUnsafeDev,
+          requireImmutable: !deps.skipPolicyImmutability,
+          baseFsRoots: config.fsRoots
+        }))
+      : undefined;
+  const resolver = createAuthorizerResolver(
+    mode,
+    deps.authorizerTable ?? (mode === "local" ? policy?.effective.authorizerTable : undefined)
+  );
   const classDecisions = deps.classDecisions ?? policy?.effective.classDecisions ?? JC_DEFAULT_CLASS_DECISIONS;
   const acsModes: Readonly<Record<JcProviderId, JcAcsMode>> = policy?.effective.acsModes ?? defaultAcsModes(undefined);
-  const acsModeOf = (provider: JcProviderId): JcAcsMode => acsModes[provider] ?? 'off';
+  const acsModeOf = (provider: JcProviderId): JcAcsMode => acsModes[provider] ?? "off";
   /** A provider whose ACS mode is `required` makes the server's overall health depend on it. */
-  const requiredByAcsMode = (): Partial<Record<JcProviderId, boolean>> => (mode === 'local'
-    ? Object.fromEntries(JC_PROVIDER_IDS.filter((id) => acsModeOf(id) === 'required').map((id) => [id, true]))
-    : {});
+  const requiredByAcsMode = (): Partial<Record<JcProviderId, boolean>> =>
+    mode === "local"
+      ? Object.fromEntries(JC_PROVIDER_IDS.filter((id) => acsModeOf(id) === "required").map((id) => [id, true]))
+      : {};
   const verifier = resolver.usesAcs()
     ? new JcCapabilityVerifier({
-      publicKey: config.acsPublicKey,
-      keyId: config.acsKeyId,
-      runtimeId: config.runtimeId,
-      nonceStore: new FileNonceStore(path.join(config.stateDir, 'nonces')),
-      now: deps.now,
-    })
+        publicKey: config.acsPublicKey,
+        keyId: config.acsKeyId,
+        runtimeId: config.runtimeId,
+        nonceStore: new FileNonceStore(path.join(config.stateDir, "nonces")),
+        now: deps.now
+      })
     : undefined;
-  const routeTrace = (route: JcRoute): Record<string, unknown> => ({ ...traceRoute(route), ...(policy ? { policyHash: policy.hash } : {}) });
+  const routeTrace = (route: JcRoute): Record<string, unknown> => ({
+    ...traceRoute(route),
+    ...(policy ? { policyHash: policy.hash } : {})
+  });
   // Local human approval (slice 4): enabled only in the `local` preset and only when approverd's
   // socket AND its public trust anchor are both configured. Without them `approve` fails closed.
-  const approver = mode !== 'local' ? undefined : deps.approver ?? (
-    config.approverRequestSocket && config.approverPublicKey && config.approverKeyId
-      ? new ApproverClient(config.approverRequestSocket, config.runtimeId)
-      : undefined
-  );
+  const approver =
+    mode !== "local"
+      ? undefined
+      : (deps.approver ??
+        (config.approverRequestSocket && config.approverPublicKey && config.approverKeyId
+          ? new ApproverClient(config.approverRequestSocket, config.runtimeId)
+          : undefined));
   const localVerifier = approver
     ? new JcLocalTokenVerifier({
-      publicKey: config.approverPublicKey,
-      keyId: config.approverKeyId,
-      runtimeId: config.runtimeId,
-      nonceStore: new FileNonceStore(path.join(config.stateDir, 'local-nonces')),
-      now: deps.now,
-    })
+        publicKey: config.approverPublicKey,
+        keyId: config.approverKeyId,
+        runtimeId: config.runtimeId,
+        nonceStore: new FileNonceStore(path.join(config.stateDir, "local-nonces")),
+        now: deps.now
+      })
     : undefined;
   const runId = `jc-mcp-${process.pid}-${Date.now()}`;
-  const trace = new JsonlTraceChain(path.join(config.stateDir, 'traces', `${runId}.jsonl`), runId);
+  const trace = new JsonlTraceChain(path.join(config.stateDir, "traces", `${runId}.jsonl`), runId);
 
-  const acsGet = async (url: string) => requestJson(url, {
-    timeoutMs: config.requestTimeoutMs,
-    token: await acsAccessToken(config.acsUrl, config.stateDir, process.env, fetchImpl),
-    fetchImpl,
-  });
+  const acsGet = async (url: string) =>
+    requestJson(url, {
+      timeoutMs: config.requestTimeoutMs,
+      token: await acsAccessToken(config.acsUrl, config.stateDir, process.env, fetchImpl),
+      fetchImpl
+    });
   const swarmToken = process.env.JC_SWARM_TOKEN ?? process.env.SWARM_OPERATOR_TOKEN;
 
   // ACS readiness, cached briefly so an outage costs one probe, not one per call. Used ONLY to
@@ -236,7 +278,10 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
     if (acsReadyCache && at - acsReadyCache.at < 5000) return acsReadyCache.ok;
     let ok = false;
     try {
-      const response = await requestJson(acsReadyUrl(config), { timeoutMs: Math.min(config.requestTimeoutMs, 2000), fetchImpl });
+      const response = await requestJson(acsReadyUrl(config), {
+        timeoutMs: Math.min(config.requestTimeoutMs, 2000),
+        fetchImpl
+      });
       ok = response.status < 500;
     } catch {
       ok = false;
@@ -244,61 +289,82 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
     acsReadyCache = { at, ok };
     return ok;
   }
-  const acsUnavailable = (name: string, route: JcRoute, detail: string): ToolResult => fail(
-    'ACS_UNAVAILABLE',
-    `${name} needs ACS (${route.authorizer}) and ${detail}; local tools are unaffected. Nothing ran`,
-    { jaceCommanderMode: mode, ...jcAuthorizationMeta(mode, route, 'acs-unavailable') },
-  );
+  const acsUnavailable = (name: string, route: JcRoute, detail: string): ToolResult =>
+    fail(
+      "ACS_UNAVAILABLE",
+      `${name} needs ACS (${route.authorizer}) and ${detail}; local tools are unaffected. Nothing ran`,
+      { jaceCommanderMode: mode, ...jcAuthorizationMeta(mode, route, "acs-unavailable") }
+    );
 
-  const server = new Server({ name: 'jace-commander', version: VERSION }, { capabilities: { tools: {} } });
+  const server = new Server({ name: "jace-commander", version: VERSION }, { capabilities: { tools: {} } });
 
   // Best-effort ACS mirror of the local trace (local preset only). It reads the trace on its own timer,
   // never delays or fails a tool call, and ACS being down only leaves records queued locally.
   const httpMirrorSender: MirrorSender = async (batch) => {
     const token = await acsAccessToken(config.acsUrl, config.stateDir, process.env, fetchImpl);
-    const response = await requestJson(config.mirrorUrl as string, { method: 'POST', token, body: batch, timeoutMs: config.requestTimeoutMs, fetchImpl });
+    const response = await requestJson(config.mirrorUrl as string, {
+      method: "POST",
+      token,
+      body: batch,
+      timeoutMs: config.requestTimeoutMs,
+      fetchImpl
+    });
     return { ok: response.status >= 200 && response.status < 300, status: response.status };
   };
-  const mirror = mode === 'local' && (deps.mirrorSender || config.mirrorUrl)
-    ? new MirrorOutbox({
-      traceDir: path.join(config.stateDir, 'traces'),
-      stateDir: config.stateDir,
-      runtimeId: config.runtimeId,
-      send: deps.mirrorSender ?? httpMirrorSender,
-      maxPending: config.mirrorMaxPending,
-    })
+  const mirror =
+    mode === "local" && (deps.mirrorSender || config.mirrorUrl)
+      ? new MirrorOutbox({
+          traceDir: path.join(config.stateDir, "traces"),
+          stateDir: config.stateDir,
+          runtimeId: config.runtimeId,
+          send: deps.mirrorSender ?? httpMirrorSender,
+          maxPending: config.mirrorMaxPending
+        })
+      : undefined;
+  const mirrorTimer = mirror
+    ? setInterval(() => {
+        void mirror.pump();
+      }, config.mirrorIntervalMs)
     : undefined;
-  const mirrorTimer = mirror ? setInterval(() => { void mirror.pump(); }, config.mirrorIntervalMs) : undefined;
   mirrorTimer?.unref();
-  server.onclose = () => { if (mirrorTimer) clearInterval(mirrorTimer); };
+  server.onclose = () => {
+    if (mirrorTimer) clearInterval(mirrorTimer);
+  };
 
   // Tools the preset has never served (standalone's 12 non-read tools) are not listed.
-  const listed = JC_TOOLS.filter((tool) => resolver.resolve(tool.name)?.authorizer !== 'refused');
+  const listed = JC_TOOLS.filter((tool) => resolver.resolve(tool.name)?.authorizer !== "refused");
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listed.map((tool) => ({ ...tool })) as any }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const name = request.params.name;
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
     const capability = (request.params._meta as Record<string, unknown> | undefined)?.acsCapability;
-    const principal = callerPrincipal(request.params._meta as Record<string, unknown> | undefined, config.gatewayMetaTrusted);
+    const principal = callerPrincipal(
+      request.params._meta as Record<string, unknown> | undefined,
+      config.gatewayMetaTrusted
+    );
     const route = Object.prototype.hasOwnProperty.call(JC_TOOL_POLICIES, name) ? resolver.resolve(name) : undefined;
-    if (!route) return fail('unknown_tool', `unknown tool: ${name}`);
+    if (!route) return fail("unknown_tool", `unknown tool: ${name}`);
     let routeMeta = jcAuthorizationMeta(mode, route);
-    if (route.authorizer === 'refused') {
+    if (route.authorizer === "refused") {
       // No capability exists in standalone mode, so nothing that writes,
       // executes or needs approval may run. Refused before any handler.
-      recordTrace(trace, name, args, { ok: false, code: 'JC_STANDALONE_TOOL_REFUSED', ...routeTrace(route) });
+      recordTrace(trace, name, args, { ok: false, code: "JC_STANDALONE_TOOL_REFUSED", ...routeTrace(route) });
       return fail(
-        'JC_STANDALONE_TOOL_REFUSED',
+        "JC_STANDALONE_TOOL_REFUSED",
         `${name} is not available in standalone mode (read-only tools only); run managed behind ACS to use it`,
-        { jaceCommanderMode: mode, acsAuthorization: { decision: 'refused-standalone' }, ...routeMeta },
+        { jaceCommanderMode: mode, acsAuthorization: { decision: "refused-standalone" }, ...routeMeta }
       );
     }
 
-    if (policy?.state === 'invalid' && route.provider !== 'jc.meta') {
+    if (policy?.state === "invalid" && route.provider !== "jc.meta") {
       // A configured policy that cannot be trusted denies everything but diagnostics.
-      recordTrace(trace, name, args, { ok: false, code: 'JC_POLICY_INVALID', ...routeTrace(route) });
-      return fail('JC_POLICY_INVALID', 'the configured local policy is missing, invalid or modifiable by this process; run jc_doctor', { jaceCommanderMode: mode, ...jcAuthorizationMeta(mode, route, 'policy-invalid') });
+      recordTrace(trace, name, args, { ok: false, code: "JC_POLICY_INVALID", ...routeTrace(route) });
+      return fail(
+        "JC_POLICY_INVALID",
+        "the configured local policy is missing, invalid or modifiable by this process; run jc_doctor",
+        { jaceCommanderMode: mode, ...jcAuthorizationMeta(mode, route, "policy-invalid") }
+      );
     }
 
     let authorization: JcAuthorization | undefined;
@@ -306,47 +372,60 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
     // What the privileged handler forwards to the root helper. Under the local authorizer it is
     // ONLY ever approverd's token, never anything the client put in _meta.
     let helperCapability: unknown = capability;
-    if (route.authorizer === 'local') {
+    if (route.authorizer === "local") {
       helperCapability = undefined;
       const decision = classDecisions[route.riskClass];
       // A privileged class can never be `allow`; refuse rather than trust a bad table.
-      const effective = route.riskClass === 'privileged' && decision === 'allow' ? 'deny' : decision;
-      if (effective === 'deny') {
-        recordTrace(trace, name, args, { ok: false, code: 'JC_LOCAL_DENIED', ...routeTrace(route) });
-        return fail('JC_LOCAL_DENIED', `${name} is denied by the local policy for class ${route.riskClass}`, { jaceCommanderMode: mode, ...jcAuthorizationMeta(mode, route, 'denied') });
+      const effective = route.riskClass === "privileged" && decision === "allow" ? "deny" : decision;
+      if (effective === "deny") {
+        recordTrace(trace, name, args, { ok: false, code: "JC_LOCAL_DENIED", ...routeTrace(route) });
+        return fail("JC_LOCAL_DENIED", `${name} is denied by the local policy for class ${route.riskClass}`, {
+          jaceCommanderMode: mode,
+          ...jcAuthorizationMeta(mode, route, "denied")
+        });
       }
       // Deterministic constraints run BEFORE any approval is requested or consumed: a call the
       // policy forbids must never ask a human, nor burn an approval it cannot use.
       if (policy) {
         const violation = checkPolicyConstraints(policy.effective, name, args);
         if (violation) {
-          recordTrace(trace, name, args, { ok: false, code: 'JC_POLICY_CONSTRAINT', ...routeTrace(route) });
-          return fail('JC_POLICY_CONSTRAINT', violation, { jaceCommanderMode: mode, ...jcAuthorizationMeta(mode, route, 'constraint-violation') });
+          recordTrace(trace, name, args, { ok: false, code: "JC_POLICY_CONSTRAINT", ...routeTrace(route) });
+          return fail("JC_POLICY_CONSTRAINT", violation, {
+            jaceCommanderMode: mode,
+            ...jcAuthorizationMeta(mode, route, "constraint-violation")
+          });
         }
       }
-      if (effective === 'approve') {
+      if (effective === "approve") {
         const outcome = await localApproval(name, args, route, principal);
         if (!outcome.granted) return outcome.result;
         localAuthorization = outcome.authorization;
         helperCapability = outcome.token;
-        routeMeta = jcAuthorizationMeta(mode, route, 'approved', { approvalId: localAuthorization.approvalId, approverId: localAuthorization.approverId, tokenId: localAuthorization.tokenId });
+        routeMeta = jcAuthorizationMeta(mode, route, "approved", {
+          approvalId: localAuthorization.approvalId,
+          approverId: localAuthorization.approverId,
+          tokenId: localAuthorization.tokenId
+        });
       }
     } else if (verifier) {
       // No capability presented and ACS cannot be reached: say so, distinctly (local preset only;
       // managed keeps JC_CAPABILITY_MISSING so its responses are unchanged). Never fall back to `local`:
       // an ACS-authorized call that ACS cannot authorize is refused, whatever the local policy would allow.
-      if (mode === 'local' && capability === undefined && !(await acsReady())) {
-        recordTrace(trace, name, args, { ok: false, code: 'ACS_UNAVAILABLE', ...routeTrace(route) });
-        return acsUnavailable(name, route, 'ACS is not reachable');
+      if (mode === "local" && capability === undefined && !(await acsReady())) {
+        recordTrace(trace, name, args, { ok: false, code: "ACS_UNAVAILABLE", ...routeTrace(route) });
+        return acsUnavailable(name, route, "ACS is not reachable");
       }
       // privileged_exec is verified by the root helper, not here.
-      if (name !== 'privileged_exec') {
+      if (name !== "privileged_exec") {
         try {
           authorization = verifier.verify(name, args, capability);
         } catch (error) {
-          const code = error instanceof JcAuthorizationError ? error.code : 'JC_CAPABILITY_MALFORMED';
+          const code = error instanceof JcAuthorizationError ? error.code : "JC_CAPABILITY_MALFORMED";
           recordTrace(trace, name, args, { ok: false, code, ...routeTrace(route) });
-          return fail(code, 'Jace Commander managed authorization rejected', { acsAuthorization: { version: 'acs.jc.v1', decision: 'denied', code }, ...routeMeta });
+          return fail(code, "Jace Commander managed authorization rejected", {
+            acsAuthorization: { version: "acs.jc.v1", decision: "denied", code },
+            ...routeMeta
+          });
         }
       }
     }
@@ -354,11 +433,20 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
     // Durable intent BEFORE the side effect for anything above read that JC itself
     // authorized. No intent record, no execution (ADR 0026 D1.4). Managed and
     // read-class calls keep the best-effort behavior they always had.
-    if ((route.authorizer === 'local' || route.authorizer === 'admin-delegated') && route.riskClass !== 'read') {
+    if ((route.authorizer === "local" || route.authorizer === "admin-delegated") && route.riskClass !== "read") {
       try {
-        trace.append('tool_call_started', { tool: name, argumentsSha256: argsHash(args), ...routeTrace(route), ...approvalTrace(localAuthorization) });
+        trace.append("tool_call_started", {
+          tool: name,
+          argumentsSha256: argsHash(args),
+          ...routeTrace(route),
+          ...approvalTrace(localAuthorization)
+        });
       } catch {
-        return fail('JC_TRACE_UNAVAILABLE', 'the local audit trace cannot be written; refusing to run a mutating call', { jaceCommanderMode: mode, ...jcAuthorizationMeta(mode, route, 'trace-unavailable') });
+        return fail(
+          "JC_TRACE_UNAVAILABLE",
+          "the local audit trace cannot be written; refusing to run a mutating call",
+          { jaceCommanderMode: mode, ...jcAuthorizationMeta(mode, route, "trace-unavailable") }
+        );
       }
     }
 
@@ -366,18 +454,27 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
     try {
       result = await dispatch(name, args, helperCapability);
     } catch (error) {
-      result = error instanceof IntegrationError
-        ? fail(error.code, error.message)
-        : fail('internal_error', 'tool failed');
+      result =
+        error instanceof IntegrationError ? fail(error.code, error.message) : fail("internal_error", "tool failed");
     }
     const meta = {
       jaceCommanderMode: mode,
       acsAuthorization: authorization
-        ? { ...authorization, decision: 'granted' }
-        : { decision: name === 'privileged_exec' && route.authorizer !== 'local' ? 'delegated-to-privileged-helper' : 'not-required' },
-      ...routeMeta,
+        ? { ...authorization, decision: "granted" }
+        : {
+            decision:
+              name === "privileged_exec" && route.authorizer !== "local"
+                ? "delegated-to-privileged-helper"
+                : "not-required"
+          },
+      ...routeMeta
     };
-    recordTrace(trace, name, args, { ok: !result.isError, workItemId: authorization?.workItemId, ...routeTrace(route), ...approvalTrace(localAuthorization) });
+    recordTrace(trace, name, args, {
+      ok: !result.isError,
+      workItemId: authorization?.workItemId,
+      ...routeTrace(route),
+      ...approvalTrace(localAuthorization)
+    });
     return { ...result, _meta: { ...(result._meta ?? {}), ...meta } };
   });
 
@@ -388,39 +485,84 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
    * For privileged_exec the same token is then handed to the root helper, which verifies it
    * again against its own root-owned local trust anchor; this process cannot grant sudo.
    */
-  async function localApproval(name: string, args: Record<string, unknown>, route: JcRoute, principal?: string):
-    Promise<{ granted: true; authorization: JcLocalAuthorization; token: unknown } | { granted: false; result: ToolResult }> {
-    const refuse = (code: string, message: string, decision: string, extraMeta: Record<string, unknown> = {}, extraTrace: Record<string, unknown> = {}) => {
+  async function localApproval(
+    name: string,
+    args: Record<string, unknown>,
+    route: JcRoute,
+    principal?: string
+  ): Promise<
+    { granted: true; authorization: JcLocalAuthorization; token: unknown } | { granted: false; result: ToolResult }
+  > {
+    const refuse = (
+      code: string,
+      message: string,
+      decision: string,
+      extraMeta: Record<string, unknown> = {},
+      extraTrace: Record<string, unknown> = {}
+    ) => {
       recordTrace(trace, name, args, { ok: false, code, ...routeTrace(route), ...extraTrace });
-      return { granted: false as const, result: fail(code, message, { jaceCommanderMode: mode, ...jcAuthorizationMeta(mode, route, decision), ...extraMeta }) };
+      return {
+        granted: false as const,
+        result: fail(code, message, {
+          jaceCommanderMode: mode,
+          ...jcAuthorizationMeta(mode, route, decision),
+          ...extraMeta
+        })
+      };
     };
     if (!approver || !localVerifier) {
-      return refuse('JC_LOCAL_APPROVAL_UNAVAILABLE', `${name} needs local human approval (class ${route.riskClass}) but no approver is available; nothing ran`, 'approval-unavailable');
+      return refuse(
+        "JC_LOCAL_APPROVAL_UNAVAILABLE",
+        `${name} needs local human approval (class ${route.riskClass}) but no approver is available; nothing ran`,
+        "approval-unavailable"
+      );
     }
     let reply: AuthorizeReply;
     try {
       reply = await approver.authorize(name, args, principal);
     } catch (error) {
-      const detail = error instanceof ApproverUnavailable ? error.message : 'approver error';
-      return refuse('JC_LOCAL_APPROVAL_UNAVAILABLE', `${name} needs local human approval but approverd is unavailable (${detail}); nothing ran`, 'approval-unavailable');
-    }
-    if (reply.state === 'pending') {
+      const detail = error instanceof ApproverUnavailable ? error.message : "approver error";
       return refuse(
-        'JC_LOCAL_APPROVAL_REQUIRED',
-        `${name} needs human approval ${reply.approvalId}: run \`jace-commander approve ${reply.approvalId}\` on a terminal, then retry the identical call (the approval is single-use)`,
-        'approval-required',
-        { jcApproval: { approvalId: reply.approvalId, expiresAt: reply.expiresAt, command: `jace-commander approve ${reply.approvalId}` } },
-        { approvalId: reply.approvalId },
+        "JC_LOCAL_APPROVAL_UNAVAILABLE",
+        `${name} needs local human approval but approverd is unavailable (${detail}); nothing ran`,
+        "approval-unavailable"
       );
     }
-    if (reply.state === 'rejected') {
-      return refuse('JC_LOCAL_APPROVAL_REJECTED', `${name} was rejected by the approver (${reply.approvalId}); nothing ran`, 'approval-rejected', {}, { approvalId: reply.approvalId });
+    if (reply.state === "pending") {
+      return refuse(
+        "JC_LOCAL_APPROVAL_REQUIRED",
+        `${name} needs human approval ${reply.approvalId}: run \`jace-commander approve ${reply.approvalId}\` on a terminal, then retry the identical call (the approval is single-use)`,
+        "approval-required",
+        {
+          jcApproval: {
+            approvalId: reply.approvalId,
+            expiresAt: reply.expiresAt,
+            command: `jace-commander approve ${reply.approvalId}`
+          }
+        },
+        { approvalId: reply.approvalId }
+      );
+    }
+    if (reply.state === "rejected") {
+      return refuse(
+        "JC_LOCAL_APPROVAL_REJECTED",
+        `${name} was rejected by the approver (${reply.approvalId}); nothing ran`,
+        "approval-rejected",
+        {},
+        { approvalId: reply.approvalId }
+      );
     }
     try {
       return { granted: true, authorization: localVerifier.verify(name, args, reply.token), token: reply.token };
     } catch (error) {
-      const code = error instanceof JcLocalTokenError ? error.code : 'JC_LOCAL_TOKEN_MALFORMED';
-      return refuse(code, 'the approval token was not accepted; nothing ran', 'token-rejected', {}, { approvalId: reply.approvalId });
+      const code = error instanceof JcLocalTokenError ? error.code : "JC_LOCAL_TOKEN_MALFORMED";
+      return refuse(
+        code,
+        "the approval token was not accepted; nothing ran",
+        "token-rejected",
+        {},
+        { approvalId: reply.approvalId }
+      );
     }
   }
 
@@ -431,9 +573,9 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
       ...defaultDeniedRoots(config.stateDir, config.homeDir),
       ...config.fsDeniedRoots,
       // The model must not be able to read the policy it is governed by, or edit it.
-      ...(mode === 'local' ? [config.policyPath, config.policyUserPath] : []),
-      ...(policy?.effective.fsDeniedRoots ?? []),
-    ],
+      ...(mode === "local" ? [config.policyPath, config.policyUserPath] : []),
+      ...(policy?.effective.fsDeniedRoots ?? [])
+    ]
   };
 
   // One handler per manifest tool. The same handlers serve every caller:
@@ -446,15 +588,20 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
    * distinct ACS_UNAVAILABLE and affects no other provider. Managed behavior is unchanged.
    */
   async function acsGuarded(run: () => Promise<ToolResult>): Promise<ToolResult> {
-    if (mode !== 'local') return run();
-    const acsMode = acsModeOf('acs');
-    if (acsMode === 'off') return fail('ACS_DISABLED', 'ACS is switched off for this provider by the local policy; nothing ran');
-    if (acsMode === 'required' && !(await acsReady())) return fail('ACS_UNAVAILABLE', 'ACS is required for this provider and is not reachable; nothing ran');
+    if (mode !== "local") return run();
+    const acsMode = acsModeOf("acs");
+    if (acsMode === "off")
+      return fail("ACS_DISABLED", "ACS is switched off for this provider by the local policy; nothing ran");
+    if (acsMode === "required" && !(await acsReady()))
+      return fail("ACS_UNAVAILABLE", "ACS is required for this provider and is not reachable; nothing ran");
     try {
       return await run();
     } catch (error) {
-      if (error instanceof IntegrationError && (error.code === 'upstream_unreachable' || error.code === 'response_too_large')) {
-        return fail('ACS_UNAVAILABLE', 'ACS did not answer; local tools are unaffected');
+      if (
+        error instanceof IntegrationError &&
+        (error.code === "upstream_unreachable" || error.code === "response_too_large")
+      ) {
+        return fail("ACS_UNAVAILABLE", "ACS did not answer; local tools are unaffected");
       }
       throw error;
     }
@@ -462,41 +609,77 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
 
   const handlers: Readonly<Record<string, Handler>> = Object.freeze({
     jc_status: async () => ok(await status()),
-    acs_read: async (args) => acsGuarded(async () => {
-      const response = await acsGet(acsReadUrl(config, args.view as AcsView, args.id as string | undefined, args.status as string | undefined));
-      return response.status < 400 ? ok(response.body) : fail(`acs_http_${response.status}`, 'ACS rejected the request', { upstream: response.body });
-    }),
-    acs_submit_mission: async (args) => acsGuarded(async () => {
-      const token = await acsAccessToken(config.acsUrl, config.stateDir, process.env, fetchImpl);
-      if (!token) return fail('acs_not_logged_in', 'no ACS credential: run `jace-commander login` or set JC_ACS_TOKEN');
-      const response = await requestJson(`${config.acsUrl}/work-items`, {
-        method: 'POST', token, body: missionWorkItemBody(args as unknown as MissionInput), timeoutMs: config.requestTimeoutMs, fetchImpl,
-      });
-      return response.status < 400 ? ok(response.body) : fail(`acs_http_${response.status}`, 'ACS rejected the mission', { upstream: response.body });
-    }),
+    acs_read: async (args) =>
+      acsGuarded(async () => {
+        const response = await acsGet(
+          acsReadUrl(config, args.view as AcsView, args.id as string | undefined, args.status as string | undefined)
+        );
+        return response.status < 400
+          ? ok(response.body)
+          : fail(`acs_http_${response.status}`, "ACS rejected the request", { upstream: response.body });
+      }),
+    acs_submit_mission: async (args) =>
+      acsGuarded(async () => {
+        const token = await acsAccessToken(config.acsUrl, config.stateDir, process.env, fetchImpl);
+        if (!token)
+          return fail("acs_not_logged_in", "no ACS credential: run `jace-commander login` or set JC_ACS_TOKEN");
+        const response = await requestJson(`${config.acsUrl}/work-items`, {
+          method: "POST",
+          token,
+          body: missionWorkItemBody(args as unknown as MissionInput),
+          timeoutMs: config.requestTimeoutMs,
+          fetchImpl
+        });
+        return response.status < 400
+          ? ok(response.body)
+          : fail(`acs_http_${response.status}`, "ACS rejected the mission", { upstream: response.body });
+      }),
     swarm_read: async (args) => {
-      const response = await requestJson(swarmReadUrl(config, args.view as SwarmView, args.taskId as string | undefined), {
-        token: swarmToken, timeoutMs: config.requestTimeoutMs, fetchImpl,
-      });
-      return response.status < 400 ? ok(response.body) : fail(`swarm_http_${response.status}`, 'codex-swarm rejected the request');
+      const response = await requestJson(
+        swarmReadUrl(config, args.view as SwarmView, args.taskId as string | undefined),
+        {
+          token: swarmToken,
+          timeoutMs: config.requestTimeoutMs,
+          fetchImpl
+        }
+      );
+      return response.status < 400
+        ? ok(response.body)
+        : fail(`swarm_http_${response.status}`, "codex-swarm rejected the request");
     },
     visualizer_read: async (args) => {
-      const response = await requestJson(visualizerReadUrl(config, args.view as VisualizerView), { timeoutMs: config.requestTimeoutMs, fetchImpl });
-      return response.status < 400 ? ok(response.body) : fail(`visualizer_http_${response.status}`, 'visualizer rejected the request');
+      const response = await requestJson(visualizerReadUrl(config, args.view as VisualizerView), {
+        timeoutMs: config.requestTimeoutMs,
+        fetchImpl
+      });
+      return response.status < 400
+        ? ok(response.body)
+        : fail(`visualizer_http_${response.status}`, "visualizer rejected the request");
     },
     mission_router_list: async () => ok(listMissionRouterState(config.missionRouterDir)),
     looptrace_verify: async (args) => {
       const file = resolveTracePath(args.path, config.traceRoots);
       const parsed = readTraceFile(file);
-      if (parsed.parseError) return ok({ path: file, ok: false, reason: `invalid JSON at line ${parsed.parseError.line}`, events: parsed.events.length });
+      if (parsed.parseError)
+        return ok({
+          path: file,
+          ok: false,
+          reason: `invalid JSON at line ${parsed.parseError.line}`,
+          events: parsed.events.length
+        });
       return ok({ path: file, events: parsed.events.length, ...verifyChain(parsed.events) });
     },
     privileged_exec: async (args, capability) => {
       if (capability === undefined) {
-        return fail('JC_CAPABILITY_MISSING', 'privileged_exec requires an ACS acs.jc.v1 capability with a human approvalId; call it through the managed gateway (/jc/mcp), have a human approve the returned ACS work item, then retry the identical call');
+        return fail(
+          "JC_CAPABILITY_MISSING",
+          "privileged_exec requires an ACS acs.jc.v1 capability with a human approvalId; call it through the managed gateway (/jc/mcp), have a human approve the returned ACS work item, then retry the identical call"
+        );
       }
       const verdict = await invokeHelper({ capability, arguments: args }, helperOptions);
-      return verdict.ok === true ? ok(verdict) : fail(String(verdict.code ?? 'PRIVILEGED_REJECTED'), 'privileged execution rejected; nothing ran');
+      return verdict.ok === true
+        ? ok(verdict)
+        : fail(String(verdict.code ?? "PRIVILEGED_REJECTED"), "privileged execution rejected; nothing ran");
     },
     list_directory: async (args) => ok(await listDirectory(args, fsPolicy)),
     get_file_info: async (args) => ok(await getFileInfo(args, fsPolicy)),
@@ -506,13 +689,13 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
     get_more_search_results: async (args) => ok(search.more(args)),
     list_searches: async () => ok(search.list()),
     stop_search: async (args) => ok(search.stop(args)),
+    context_pack: async (args) => ok(await buildContextPack(args as Parameters<typeof buildContextPack>[0], fsPolicy)),
     write_file: async (args) => ok(await writeFile(args, fsPolicy)),
     create_directory: async (args) => ok(await createDirectory(args, fsPolicy)),
     move_file: async (args) => ok(await moveFile(args, fsPolicy)),
     edit_block: async (args) => ok(await editBlock(args, fsPolicy)),
     start_process: async (args) => ok(processes.start(args, fsPolicy)),
-    read_process_output: async (args) => ok(await processes.output(args)),
-    context_pack: async (args) => ok(await buildContextPack(args as Parameters<typeof buildContextPack>[0], fsPolicy)),
+    read_process_output: async (args) => ok(processes.output(args)),
     list_processes: async () => ok(processes.list()),
     kill_process: async (args) => ok(processes.kill(args)),
     git_status: async (args) => ok(await gitStatus(args, fsPolicy)),
@@ -524,24 +707,27 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
     git_commit: async (args) => ok(await gitCommit(args, fsPolicy)),
     git_fetch: async (args) => ok(await gitFetch(args, fsPolicy)),
     git_push: async (args) => ok(await gitPush(args, fsPolicy)),
-    jc_doctor: async () => ok(await jcDoctor(config, {
-      mode,
-      handlerNames: Object.keys(handlers),
-      verifierReady: Boolean(verifier && config.acsPublicKey && config.acsKeyId),
-      policy,
-      fetchImpl,
-      approver: mode === 'local' ? approverHealth : undefined,
-      acsRequired: requiredByAcsMode().acs === true || Object.keys(requiredByAcsMode()).length > 0,
-      privilegedHelper: () => helperAvailable(helperOptions),
-    })),
+    jc_doctor: async () =>
+      ok(
+        await jcDoctor(config, {
+          mode,
+          handlerNames: Object.keys(handlers),
+          verifierReady: Boolean(verifier && config.acsPublicKey && config.acsKeyId),
+          policy,
+          fetchImpl,
+          approver: mode === "local" ? approverHealth : undefined,
+          acsRequired: requiredByAcsMode().acs === true || Object.keys(requiredByAcsMode()).length > 0,
+          privilegedHelper: () => helperAvailable(helperOptions)
+        })
+      ),
     ping: async () => ok(await jcPing(config)),
-    get_config: async () => ok(jcConfigView(config)),
+    get_config: async () => ok(jcConfigView(config))
   });
   assertHandlerCoverage(Object.keys(handlers));
 
   async function dispatch(name: string, args: Record<string, unknown>, capability: unknown): Promise<ToolResult> {
     const handler = Object.prototype.hasOwnProperty.call(handlers, name) ? handlers[name] : undefined;
-    return handler ? handler(args, capability) : fail('unknown_tool', `unknown tool: ${name}`);
+    return handler ? handler(args, capability) : fail("unknown_tool", `unknown tool: ${name}`);
   }
 
   /** Whether approverd is configured, reachable and the one we trust; and that WE cannot reach decide.sock. */
@@ -575,10 +761,14 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
     const probe = async (url: string | undefined, token?: string) => {
       if (!url) return { configured: false };
       try {
-        const response = await requestJson(url, { token, timeoutMs: Math.min(config.requestTimeoutMs, 3000), fetchImpl });
+        const response = await requestJson(url, {
+          token,
+          timeoutMs: Math.min(config.requestTimeoutMs, 3000),
+          fetchImpl
+        });
         return { configured: true, reachable: true, status: response.status };
       } catch (error) {
-        return { configured: true, reachable: false, code: error instanceof IntegrationError ? error.code : 'error' };
+        return { configured: true, reachable: false, code: error instanceof IntegrationError ? error.code : "error" };
       }
     };
     // ACS is probed at /readyz (about 60 ms); the deep /health takes seconds and
@@ -587,49 +777,72 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
       probe(acsReadyUrl(config)),
       probe(`${config.swarmUrl}/api/v1/health`, swarmToken),
       probe(config.visualizerUrl ? `${config.visualizerUrl}/healthz` : undefined),
-      helperAvailable(helperOptions).catch(() => false),
+      helperAvailable(helperOptions).catch(() => false)
     ]);
-    const reachable = (result: { configured: boolean; reachable?: boolean }) => result.configured && result.reachable === true;
+    const reachable = (result: { configured: boolean; reachable?: boolean }) =>
+      result.configured && result.reachable === true;
     const probes: Partial<Record<JcProviderId, JcProviderProbe>> = {
-      'jc.fs': async () => {
+      "jc.fs": async () => {
         // The same effective roots fsPolicy uses: the policy's, when it supplies them.
         const roots = policy?.effective.fsRoots ?? config.fsRoots;
         const missing = roots.filter((root) => !fs.existsSync(root));
-        if (roots.length === 0) return { state: 'degraded', detail: 'JC_FS_ROOTS empty and the policy sets no fsRoots; filesystem, process and git tools fail closed' };
-        return missing.length ? { state: 'degraded', detail: `missing roots: ${missing.join(', ')}` } : { state: 'ok', detail: `${roots.length} root(s)` };
+        if (roots.length === 0)
+          return {
+            state: "degraded",
+            detail: "JC_FS_ROOTS empty and the policy sets no fsRoots; filesystem, process and git tools fail closed"
+          };
+        return missing.length
+          ? { state: "degraded", detail: `missing roots: ${missing.join(", ")}` }
+          : { state: "ok", detail: `${roots.length} root(s)` };
       },
-      'jc.privileged': async () => (helper
-        ? { state: 'ok', detail: 'sudo -n helper available' }
-        : { state: 'unavailable', detail: 'privileged helper not installed or sudo -n refused' }),
-      'jc.integration': async () => {
+      "jc.privileged": async () =>
+        helper
+          ? { state: "ok", detail: "sudo -n helper available" }
+          : { state: "unavailable", detail: "privileged helper not installed or sudo -n refused" },
+      "jc.integration": async () => {
         const configured = [swarm, visualizer].filter((entry) => entry.configured);
         const down = configured.filter((entry) => !reachable(entry as { configured: boolean; reachable?: boolean }));
-        if (down.length === 0) return { state: 'ok', detail: `${configured.length} service(s) reachable` };
-        return { state: 'degraded', detail: `${down.length}/${configured.length} configured service(s) unreachable` };
+        if (down.length === 0) return { state: "ok", detail: `${configured.length} service(s) reachable` };
+        return { state: "degraded", detail: `${down.length}/${configured.length} configured service(s) unreachable` };
       },
-      acs: async () => (reachable(acs as { configured: boolean; reachable?: boolean })
-        ? { state: 'ok', detail: 'ACS /readyz reachable' }
-        : { state: 'unavailable', detail: 'ACS /readyz not reachable' }),
+      acs: async () =>
+        reachable(acs as { configured: boolean; reachable?: boolean })
+          ? { state: "ok", detail: "ACS /readyz reachable" }
+          : { state: "unavailable", detail: "ACS /readyz not reachable" }
     };
     return {
-      server: 'jace-commander',
+      server: "jace-commander",
       version: VERSION,
       mode,
       runtimeId: config.runtimeId,
       publicMcpUrl: config.publicMcpUrl,
-      managedAuthorization: mode === 'managed'
-        ? { contract: 'acs.jc.v1', keyConfigured: Boolean(config.acsPublicKey && config.acsKeyId) }
-        : mode === 'local'
-          ? { contract: 'local', classDecisions: classDecisions, served: listed.length }
-          : { contract: 'none (standalone)', tools: 'read-only only', served: JC_STANDALONE_TOOL_NAMES.length },
+      managedAuthorization:
+        mode === "managed"
+          ? { contract: "acs.jc.v1", keyConfigured: Boolean(config.acsPublicKey && config.acsKeyId) }
+          : mode === "local"
+            ? { contract: "local", classDecisions: classDecisions, served: listed.length }
+            : { contract: "none (standalone)", tools: "read-only only", served: JC_STANDALONE_TOOL_NAMES.length },
       acs: { url: config.acsUrl, ...acs },
       swarm: { url: config.swarmUrl, ...swarm },
       visualizer: { url: config.visualizerUrl ?? null, ...visualizer },
       missionRouter: { dir: config.missionRouterDir },
       privilegedHelper: { path: config.privilegedHelperPath, sudoNonInteractive: helper },
       providers: await collectProviderHealth(probes, { requiredOverrides: requiredByAcsMode() }),
-      ...(mode === 'local' ? { approver: await approverHealth(), acsModes, mirror: mirror ? mirror.status() : { enabled: false } } : {}),
-      ...(policy ? { policy: { state: policy.state, hash: policy.hash, immutable: policy.immutable, unsafeDev: policy.unsafeDev, sources: policy.sources, errorCount: policy.errors.length } } : {}),
+      ...(mode === "local"
+        ? { approver: await approverHealth(), acsModes, mirror: mirror ? mirror.status() : { enabled: false } }
+        : {}),
+      ...(policy
+        ? {
+            policy: {
+              state: policy.state,
+              hash: policy.hash,
+              immutable: policy.immutable,
+              unsafeDev: policy.unsafeDev,
+              sources: policy.sources,
+              errorCount: policy.errors.length
+            }
+          }
+        : {})
     };
   }
 
@@ -645,9 +858,23 @@ function traceRoute(route: JcRoute): Record<string, unknown> {
  * Per-call authorization detail surfaced to clients. Absent in `managed` so
  * managed responses stay byte-identical to before ADR 0026.
  */
-function jcAuthorizationMeta(mode: JcMode, route: JcRoute, decision?: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  if (mode === 'managed') return {};
-  return { jcAuthorization: { authorizer: route.authorizer, provider: route.provider, class: route.riskClass, source: route.source, ...(decision ? { decision } : {}), ...extra } };
+function jcAuthorizationMeta(
+  mode: JcMode,
+  route: JcRoute,
+  decision?: string,
+  extra: Record<string, unknown> = {}
+): Record<string, unknown> {
+  if (mode === "managed") return {};
+  return {
+    jcAuthorization: {
+      authorizer: route.authorizer,
+      provider: route.provider,
+      class: route.riskClass,
+      source: route.source,
+      ...(decision ? { decision } : {}),
+      ...extra
+    }
+  };
 }
 
 /** Approval identifiers for trace records (ids only; never the token). */
@@ -657,7 +884,7 @@ function approvalTrace(auth: JcLocalAuthorization | undefined): Record<string, u
 
 function recordTrace(trace: JsonlTraceChain, tool: string, args: unknown, outcome: Record<string, unknown>): void {
   try {
-    trace.append('tool_call_finished', { tool, argumentsSha256: argsHash(args), ...outcome });
+    trace.append("tool_call_finished", { tool, argumentsSha256: argsHash(args), ...outcome });
   } catch {
     // Local LoopTrace projection is telemetry (ACS ADR 0011); a write failure
     // must not change the tool outcome. Privileged audit is separate and

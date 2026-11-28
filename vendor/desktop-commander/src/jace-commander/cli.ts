@@ -11,22 +11,22 @@
  * Local commands: serve, connect, disconnect, login, whoami, logout,
  * status --local, tools, version, help.
  */
-import fs from 'node:fs';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CLI_COMMANDS, CliUsageError, helpText, parseArgs, resolveCommand } from './cli-commands.js';
-import { loadJcConfig, type JcConfig } from './config.js';
-import { credentialsPath, deviceLogin, loadCredentials } from './device-login.js';
-import { JC_MANIFEST } from './manifest.generated.js';
-import { connect, forgetMcpToken, loadMcpToken, mcpAccessToken } from './mcp-auth.js';
-import { JC_EXIT, McpHttpClient, type JcCallOutcome } from './mcp-http-client.js';
-import { privilegedHelperAvailable } from './privileged-client.js';
-import { JC_PRESETS, isJcPreset, type JcPreset } from './authorizers.js';
-import { createJcServer } from './server.js';
-import { runApproveCommand } from './approve-cli.js';
-import { runLocalCeremony } from './passkey-ceremony.js';
-import readline from 'node:readline/promises';
-import { JC_TOOLS } from './tool-descriptors.js';
-import { VERSION } from '../version.js';
+import fs from "node:fs";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { CLI_COMMANDS, CliUsageError, helpText, parseArgs, resolveCommand } from "./cli-commands.js";
+import { loadJcConfig, type JcConfig } from "./config.js";
+import { credentialsPath, deviceLogin, loadCredentials } from "./device-login.js";
+import { JC_MANIFEST } from "./manifest.generated.js";
+import { connect, forgetMcpToken, loadMcpToken, mcpAccessToken } from "./mcp-auth.js";
+import { JC_EXIT, McpHttpClient, type JcCallOutcome } from "./mcp-http-client.js";
+import { privilegedHelperAvailable } from "./privileged-client.js";
+import { JC_PRESETS, isJcPreset, type JcPreset } from "./authorizers.js";
+import { createJcServer } from "./server.js";
+import { runApproveCommand } from "./approve-cli.js";
+import { runLocalCeremony } from "./passkey-ceremony.js";
+import readline from "node:readline/promises";
+import { JC_TOOLS } from "./tool-descriptors.js";
+import { VERSION } from "../version.js";
 
 type Out = { json: boolean; stdout: (text: string) => void; stderr: (text: string) => void };
 
@@ -36,35 +36,35 @@ function flagValue(argv: string[], name: string): string | undefined {
 }
 
 export function mcpUrlFor(config: JcConfig, env: NodeJS.ProcessEnv = process.env): string {
-  return (env.JC_MCP_URL ?? config.publicMcpUrl).replace(/\/$/, '');
+  return (env.JC_MCP_URL ?? config.publicMcpUrl).replace(/\/$/, "");
 }
 
 /** Human rendering of a refusal: an ACS decision must never look like a crash. */
 function renderRefusal(outcome: JcCallOutcome): string {
-  if (outcome.kind === 'managed_authorization_required') {
+  if (outcome.kind === "managed_authorization_required") {
     return [
-      'APPROVAL REQUIRED',
-      '',
+      "APPROVAL REQUIRED",
+      "",
       ...(outcome.workItemId ? [`Work item: ${outcome.workItemId}`] : []),
       ...(outcome.actionHash ? [`Action hash: ${outcome.actionHash}`] : []),
-      '',
-      outcome.approvalInstructions ?? 'Approve the work item through ACS, then retry the identical command.',
-    ].join('\n');
+      "",
+      outcome.approvalInstructions ?? "Approve the work item through ACS, then retry the identical command."
+    ].join("\n");
   }
   const title = {
-    managed_authorization_denied: 'DENIED by ACS',
-    managed_authorization_unavailable: 'AUTHORIZATION UNAVAILABLE (nothing ran)',
-    not_connected: 'NOT CONNECTED',
-    execution_unknown: 'EXECUTION UNKNOWN (the call may have run; verify before re-running)',
-    invalid_arguments: 'INVALID ARGUMENTS',
-    tool_error: 'FAILED',
-    ok: 'OK',
+    managed_authorization_denied: "DENIED by ACS",
+    managed_authorization_unavailable: "AUTHORIZATION UNAVAILABLE (nothing ran)",
+    not_connected: "NOT CONNECTED",
+    execution_unknown: "EXECUTION UNKNOWN (the call may have run; verify before re-running)",
+    invalid_arguments: "INVALID ARGUMENTS",
+    tool_error: "FAILED",
+    ok: "OK"
   }[outcome.kind];
-  return `${title}: ${outcome.code ?? ''}${outcome.message ? `\n${outcome.message}` : ''}`;
+  return `${title}: ${outcome.code ?? ""}${outcome.message ? `\n${outcome.message}` : ""}`;
 }
 
 export function outcomeJson(outcome: JcCallOutcome): Record<string, unknown> {
-  if (outcome.kind === 'ok') return outcome.result ?? { text: outcome.text ?? '' };
+  if (outcome.kind === "ok") return outcome.result ?? { text: outcome.text ?? "" };
   return {
     ok: false,
     kind: outcome.kind,
@@ -73,27 +73,32 @@ export function outcomeJson(outcome: JcCallOutcome): Record<string, unknown> {
     ...(outcome.workItemId ? { workItemId: outcome.workItemId } : {}),
     ...(outcome.actionHash ? { actionHash: outcome.actionHash } : {}),
     ...(outcome.approvalInstructions ? { approvalInstructions: outcome.approvalInstructions } : {}),
-    ...(outcome.retryable !== undefined ? { retryable: outcome.retryable } : {}),
+    ...(outcome.retryable !== undefined ? { retryable: outcome.retryable } : {})
   };
 }
 
 async function runToolCommand(argv: string[], config: JcConfig, out: Out, env: NodeJS.ProcessEnv): Promise<number> {
   const resolved = resolveCommand(argv);
   if (!resolved) {
-    out.stderr(`unknown command: ${argv.join(' ')}\nRun \`jace-commander help\`.`);
+    out.stderr(`unknown command: ${argv.join(" ")}\nRun \`jace-commander help\`.`);
     return JC_EXIT.invalidArguments;
   }
   const { command, rest } = resolved;
   let args: Record<string, unknown>;
   try {
-    const parsed = parseArgs(rest, ['json', ...(command.booleanFlags ?? [])], command.options);
+    const parsed = parseArgs(rest, ["json", ...(command.booleanFlags ?? [])], command.options);
     if (parsed.positionals.length > command.maxPositionals) {
       throw new CliUsageError(`unexpected argument: ${parsed.positionals[command.maxPositionals]}`);
     }
     args = command.toArguments(parsed);
   } catch (error) {
     if (!(error instanceof CliUsageError)) throw error;
-    const outcome: JcCallOutcome = { kind: 'invalid_arguments', exitCode: JC_EXIT.invalidArguments, code: 'usage', message: `${error.message}\nusage: jace-commander ${command.usage}` };
+    const outcome: JcCallOutcome = {
+      kind: "invalid_arguments",
+      exitCode: JC_EXIT.invalidArguments,
+      code: "usage",
+      message: `${error.message}\nusage: jace-commander ${command.usage}`
+    };
     out.json ? out.stdout(JSON.stringify(outcomeJson(outcome), null, 2)) : out.stderr(renderRefusal(outcome));
     return outcome.exitCode;
   }
@@ -102,7 +107,7 @@ async function runToolCommand(argv: string[], config: JcConfig, out: Out, env: N
   try {
     const outcome = await client.callTool(command.tool, args);
     if (out.json) out.stdout(JSON.stringify(outcomeJson(outcome), null, 2));
-    else if (outcome.kind === 'ok') out.stdout(command.render(outcome.result, outcome.text));
+    else if (outcome.kind === "ok") out.stdout(command.render(outcome.result, outcome.text));
     else out.stderr(renderRefusal(outcome));
     return outcome.exitCode;
   } finally {
@@ -128,13 +133,15 @@ function descriptorKey(tool: Record<string, unknown>): string {
  */
 async function runDoctor(config: JcConfig, out: Out, env: NodeJS.ProcessEnv): Promise<number> {
   const checks: ClientCheck[] = [];
-  const manifestVerbs = JC_MANIFEST.tools.flatMap((tool) => tool.cliCommands.map((verb) => `${verb}->${tool.name}`)).sort();
+  const manifestVerbs = JC_MANIFEST.tools
+    .flatMap((tool) => tool.cliCommands.map((verb) => `${verb}->${tool.name}`))
+    .sort();
   const cliVerbs = CLI_COMMANDS.map((command) => `${command.verb}->${command.tool}`).sort();
   checks.push({
-    name: 'cli parity',
-    ok: manifestVerbs.join('|') === cliVerbs.join('|'),
+    name: "cli parity",
+    ok: manifestVerbs.join("|") === cliVerbs.join("|"),
     required: true,
-    detail: `${cliVerbs.length} CLI verbs for ${JC_MANIFEST.tools.length} manifest tools`,
+    detail: `${cliVerbs.length} CLI verbs for ${JC_MANIFEST.tools.length} manifest tools`
   });
   const url = mcpUrlFor(config, env);
   const client = new McpHttpClient({ url, token: () => mcpAccessToken(url, config.stateDir, env) });
@@ -144,34 +151,51 @@ async function runDoctor(config: JcConfig, out: Out, env: NodeJS.ProcessEnv): Pr
     let live: Array<Record<string, unknown>> | null = null;
     try {
       live = await client.listTools();
-      checks.push({ name: 'jc mcp endpoint', ok: true, required: true, detail: `${url} answered tools/list` });
+      checks.push({ name: "jc mcp endpoint", ok: true, required: true, detail: `${url} answered tools/list` });
     } catch (error) {
       const outcome = (error as { outcome?: JcCallOutcome }).outcome;
       if (!outcome) throw error;
-      checks.push({ name: 'jc mcp endpoint', ok: false, required: true, detail: `${url}: ${outcome.kind}${outcome.code ? ` (${outcome.code})` : ''}${outcome.message ? `: ${outcome.message}` : ''}` });
+      checks.push({
+        name: "jc mcp endpoint",
+        ok: false,
+        required: true,
+        detail: `${url}: ${outcome.kind}${outcome.code ? ` (${outcome.code})` : ""}${outcome.message ? `: ${outcome.message}` : ""}`
+      });
       exitCode = outcome.exitCode;
     }
     if (live) {
-      const expected = new Map(JC_TOOLS.map((tool) => [tool.name, descriptorKey(tool as unknown as Record<string, unknown>)]));
+      const expected = new Map(
+        JC_TOOLS.map((tool) => [tool.name, descriptorKey(tool as unknown as Record<string, unknown>)])
+      );
       const seen = new Map(live.map((tool) => [String(tool.name), descriptorKey(tool)]));
       const missing = [...expected.keys()].filter((name) => !seen.has(name));
       const extra = [...seen.keys()].filter((name) => !expected.has(name));
       const changed = [...expected.keys()].filter((name) => seen.has(name) && seen.get(name) !== expected.get(name));
       const drift = missing.length + extra.length + changed.length > 0;
       checks.push({
-        name: 'tools/list drift',
+        name: "tools/list drift",
         ok: !drift,
         required: true,
         detail: drift
-          ? `live ${seen.size} vs manifest ${expected.size}; missing [${missing.join(',')}] extra [${extra.join(',')}] changed [${changed.join(',')}]`
-          : `live tools/list matches manifest ${JC_MANIFEST.manifestHash.slice(0, 12)} (${seen.size} tools)`,
+          ? `live ${seen.size} vs manifest ${expected.size}; missing [${missing.join(",")}] extra [${extra.join(",")}] changed [${changed.join(",")}]`
+          : `live tools/list matches manifest ${JC_MANIFEST.manifestHash.slice(0, 12)} (${seen.size} tools)`
       });
-      const outcome = await client.callTool('jc_doctor', {});
-      if (outcome.kind === 'ok' && outcome.result && typeof outcome.result === 'object') {
+      const outcome = await client.callTool("jc_doctor", {});
+      if (outcome.kind === "ok" && outcome.result && typeof outcome.result === "object") {
         server = outcome.result as Record<string, unknown>;
-        checks.push({ name: 'jc_doctor', ok: server.ok === true, required: true, detail: `server report ${server.ok === true ? 'ok' : 'has failing checks'}` });
+        checks.push({
+          name: "jc_doctor",
+          ok: server.ok === true,
+          required: true,
+          detail: `server report ${server.ok === true ? "ok" : "has failing checks"}`
+        });
       } else {
-        checks.push({ name: 'jc_doctor', ok: false, required: true, detail: `${outcome.kind}${outcome.code ? ` (${outcome.code})` : ''}${outcome.message ? `: ${outcome.message}` : ''}` });
+        checks.push({
+          name: "jc_doctor",
+          ok: false,
+          required: true,
+          detail: `${outcome.kind}${outcome.code ? ` (${outcome.code})` : ""}${outcome.message ? `: ${outcome.message}` : ""}`
+        });
         exitCode = outcome.exitCode;
       }
     }
@@ -180,19 +204,32 @@ async function runDoctor(config: JcConfig, out: Out, env: NodeJS.ProcessEnv): Pr
   }
   const okAll = checks.every((check) => check.ok || !check.required);
   if (!okAll && exitCode === JC_EXIT.ok) exitCode = JC_EXIT.toolFailure;
-  const report = { ok: okAll, version: VERSION, mcpUrl: url, manifestHash: JC_MANIFEST.manifestHash, client: checks, server };
+  const report = {
+    ok: okAll,
+    version: VERSION,
+    mcpUrl: url,
+    manifestHash: JC_MANIFEST.manifestHash,
+    client: checks,
+    server
+  };
   if (out.json) {
     out.stdout(JSON.stringify(report, null, 2));
   } else {
     const serverChecks = (server?.checks as ClientCheck[] | undefined) ?? [];
-    const line = (check: ClientCheck) => `${check.ok ? 'ok  ' : check.required ? 'FAIL' : 'warn'}  ${check.name.padEnd(24)} ${check.detail}`;
-    out.stdout([`jace-commander doctor: ${okAll ? 'ok' : 'FAIL'}`, ...checks.map(line), ...serverChecks.map(line)].join('\n'));
+    const line = (check: ClientCheck) =>
+      `${check.ok ? "ok  " : check.required ? "FAIL" : "warn"}  ${check.name.padEnd(24)} ${check.detail}`;
+    out.stdout(
+      [`jace-commander doctor: ${okAll ? "ok" : "FAIL"}`, ...checks.map(line), ...serverChecks.map(line)].join("\n")
+    );
   }
   return exitCode;
 }
 
 async function localStatus(config: JcConfig): Promise<Record<string, unknown>> {
-  const helper = await privilegedHelperAvailable({ sudoPath: config.sudoPath, helperPath: config.privilegedHelperPath });
+  const helper = await privilegedHelperAvailable({
+    sudoPath: config.sudoPath,
+    helperPath: config.privilegedHelperPath
+  });
   const mcpToken = loadMcpToken(config.stateDir);
   return {
     version: VERSION,
@@ -208,7 +245,7 @@ async function localStatus(config: JcConfig): Promise<Record<string, unknown>> {
     managedKeyConfigured: Boolean(config.acsPublicKey && config.acsKeyId),
     loggedIn: Boolean(loadCredentials(config.stateDir)),
     mcpConnected: mcpToken ? { mcpUrl: mcpToken.mcpUrl, expiresAt: new Date(mcpToken.expiresAt).toISOString() } : false,
-    privilegedHelper: { path: config.privilegedHelperPath, sudoNonInteractive: helper },
+    privilegedHelper: { path: config.privilegedHelperPath, sudoNonInteractive: helper }
   };
 }
 
@@ -216,52 +253,64 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
   // --json is a global option only before `--`: after it, every argument
   // belongs to the invoked program (e.g. `jc sudo -- /usr/bin/tool --json`)
   // and must reach ACS for approval exactly as typed.
-  const terminator = argv.indexOf('--');
+  const terminator = argv.indexOf("--");
   const options = terminator === -1 ? argv : argv.slice(0, terminator);
   const passthrough = terminator === -1 ? [] : argv.slice(terminator);
-  const json = options.includes('--json');
-  const words = [...options.filter((arg) => arg !== '--json'), ...passthrough];
+  const json = options.includes("--json");
+  const words = [...options.filter((arg) => arg !== "--json"), ...passthrough];
   const out: Out = {
     json,
     stdout: io?.stdout ?? ((text) => console.log(text)),
-    stderr: io?.stderr ?? ((text) => console.error(text)),
+    stderr: io?.stderr ?? ((text) => console.error(text))
   };
   const [command, ...rest] = words;
-  if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  if (command === undefined || command === "help" || command === "--help" || command === "-h") {
     out.stdout(helpText());
     return JC_EXIT.ok;
   }
-  if (command === 'version' || command === '--version') {
-    const info = { version: VERSION, manifestVersion: JC_MANIFEST.version, manifestHash: JC_MANIFEST.manifestHash, tools: JC_MANIFEST.tools.length, cliCommands: CLI_COMMANDS.length };
-    out.stdout(json ? JSON.stringify(info, null, 2) : `jace-commander ${VERSION} (manifest ${JC_MANIFEST.manifestHash.slice(0, 12)}, ${info.tools} tools)`);
+  if (command === "version" || command === "--version") {
+    const info = {
+      version: VERSION,
+      manifestVersion: JC_MANIFEST.version,
+      manifestHash: JC_MANIFEST.manifestHash,
+      tools: JC_MANIFEST.tools.length,
+      cliCommands: CLI_COMMANDS.length
+    };
+    out.stdout(
+      json
+        ? JSON.stringify(info, null, 2)
+        : `jace-commander ${VERSION} (manifest ${JC_MANIFEST.manifestHash.slice(0, 12)}, ${info.tools} tools)`
+    );
     return JC_EXIT.ok;
   }
   const config = loadJcConfig(env);
 
   switch (command) {
-    case 'serve': {
-      const requested = flagValue(rest, '--preset') ?? env.JC_PRESET;
+    case "serve": {
+      const requested = flagValue(rest, "--preset") ?? env.JC_PRESET;
       if (requested !== undefined && !isJcPreset(requested)) {
-        out.stderr(`jace-commander: unknown preset ${JSON.stringify(requested)} (expected ${JC_PRESETS.join(', ')})`);
+        out.stderr(`jace-commander: unknown preset ${JSON.stringify(requested)} (expected ${JC_PRESETS.join(", ")})`);
         return JC_EXIT.invalidArguments;
       }
-      if (rest.includes('--standalone') && requested !== undefined && requested !== 'standalone') {
-        out.stderr('jace-commander: --standalone conflicts with --preset');
+      if (rest.includes("--standalone") && requested !== undefined && requested !== "standalone") {
+        out.stderr("jace-commander: --standalone conflicts with --preset");
         return JC_EXIT.invalidArguments;
       }
-      const mode: JcPreset = rest.includes('--standalone') ? 'standalone' : (requested ?? 'managed');
-      if (mode === 'managed' && (!config.acsPublicKey || !config.acsKeyId)) {
+      const mode: JcPreset = rest.includes("--standalone") ? "standalone" : (requested ?? "managed");
+      if (mode === "managed" && (!config.acsPublicKey || !config.acsKeyId)) {
         // Fail closed at startup rather than rejecting every call later.
-        out.stderr('jace-commander: managed mode requires JC_ACS_PUBLIC_KEY and JC_ACS_KEY_ID (or pass --standalone for read-only local development, or --preset local)');
+        out.stderr(
+          "jace-commander: managed mode requires JC_ACS_PUBLIC_KEY and JC_ACS_KEY_ID (or pass --standalone for read-only local development, or --preset local)"
+        );
         return JC_EXIT.authorityUnavailable;
       }
       const server = createJcServer(config, mode);
       await server.connect(new StdioServerTransport());
       return -1; // keep running
     }
-    case 'pending':
-    case 'approve':
-    case 'reject': {
+    case "pending":
+    case "approve":
+    case "reject": {
       const decideSocket = env.JC_APPROVER_DECIDE_SOCKET ?? config.approverDecideSocket;
       const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
       return runApproveCommand(command, rest, {
@@ -270,12 +319,18 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         passkeyCeremony: (begin) => {
           const webauthn = begin.webauthn as Record<string, unknown>;
           return runLocalCeremony({
-            mode: 'get',
+            mode: "get",
             origin: String(webauthn.origin),
-            options: { challenge: webauthn.challenge, rpId: webauthn.rpId, allowCredentials: webauthn.allowCredentials, userVerification: 'required', timeout: webauthn.timeoutMs },
+            options: {
+              challenge: webauthn.challenge,
+              rpId: webauthn.rpId,
+              allowCredentials: webauthn.allowCredentials,
+              userVerification: "required",
+              timeout: webauthn.timeoutMs
+            },
             timeoutMs: Math.max(1, Number(webauthn.timeoutMs) || 0),
             summary: `Approve ${String(begin.approvalId)}\ninvocation ${String(begin.invocationHash)}`,
-            onUrl: (url) => out.stderr(`Open on this machine and use your passkey: ${url}`),
+            onUrl: (url) => out.stderr(`Open on this machine and use your passkey: ${url}`)
           });
         },
         io: {
@@ -289,35 +344,43 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
             } finally {
               rl.close();
             }
-          },
-        },
+          }
+        }
       });
     }
-    case 'connect': {
-      const url = (flagValue(rest, '--mcp-url') ?? mcpUrlFor(config, env)).replace(/\/$/, '');
+    case "connect": {
+      const url = (flagValue(rest, "--mcp-url") ?? mcpUrlFor(config, env)).replace(/\/$/, "");
       const stored = await connect({
         mcpUrl: url,
         stateDir: config.stateDir,
         onAuthorizeUrl: (authorizeUrl) => {
-          out.stderr('Open this URL in a browser on this machine and approve with the gateway consent passphrase:');
+          out.stderr("Open this URL in a browser on this machine and approve with the gateway consent passphrase:");
           out.stderr(`  ${authorizeUrl}`);
-          out.stderr('Waiting for approval...');
-        },
+          out.stderr("Waiting for approval...");
+        }
       });
-      out.stdout(json ? JSON.stringify({ connected: true, mcpUrl: stored.mcpUrl, expiresAt: new Date(stored.expiresAt).toISOString() }) : `Connected to ${stored.mcpUrl}`);
+      out.stdout(
+        json
+          ? JSON.stringify({
+              connected: true,
+              mcpUrl: stored.mcpUrl,
+              expiresAt: new Date(stored.expiresAt).toISOString()
+            })
+          : `Connected to ${stored.mcpUrl}`
+      );
       return JC_EXIT.ok;
     }
-    case 'disconnect':
+    case "disconnect":
       forgetMcpToken(config.stateDir);
-      out.stdout('disconnected (local /jc/mcp credential removed)');
+      out.stdout("disconnected (local /jc/mcp credential removed)");
       return JC_EXIT.ok;
-    case 'tools': {
-      if (rest.includes('--remote')) {
+    case "tools": {
+      if (rest.includes("--remote")) {
         const url = mcpUrlFor(config, env);
         const client = new McpHttpClient({ url, token: () => mcpAccessToken(url, config.stateDir, env) });
         try {
           const tools = await client.listTools();
-          out.stdout(json ? JSON.stringify(tools, null, 2) : tools.map((tool) => String(tool.name)).join('\n'));
+          out.stdout(json ? JSON.stringify(tools, null, 2) : tools.map((tool) => String(tool.name)).join("\n"));
           return JC_EXIT.ok;
         } catch (error) {
           const outcome = (error as { outcome?: JcCallOutcome }).outcome;
@@ -328,56 +391,85 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
           await client.close();
         }
       }
-      const rows = JC_MANIFEST.tools.map(({ name, group, scopes, requiresApproval, cliCommands }) => ({ name, group, scopes, requiresApproval, cliCommands }));
-      out.stdout(json ? JSON.stringify(rows, null, 2) : rows.map((row) => `${row.name.padEnd(22)} ${row.group.padEnd(11)} ${row.scopes.join(',').padEnd(20)} ${row.requiresApproval ? 'approval ' : '         '} ${row.cliCommands.join(', ')}`).join('\n'));
+      const rows = JC_MANIFEST.tools.map(({ name, group, scopes, requiresApproval, cliCommands }) => ({
+        name,
+        group,
+        scopes,
+        requiresApproval,
+        cliCommands
+      }));
+      out.stdout(
+        json
+          ? JSON.stringify(rows, null, 2)
+          : rows
+              .map(
+                (row) =>
+                  `${row.name.padEnd(22)} ${row.group.padEnd(11)} ${row.scopes.join(",").padEnd(20)} ${row.requiresApproval ? "approval " : "         "} ${row.cliCommands.join(", ")}`
+              )
+              .join("\n")
+      );
       return JC_EXIT.ok;
     }
-    case 'login': {
-      const acsUrl = flagValue(rest, '--acs-url') ?? config.acsUrl;
+    case "login": {
+      const acsUrl = flagValue(rest, "--acs-url") ?? config.acsUrl;
       const credentials = await deviceLogin({
         acsUrl,
         stateDir: config.stateDir,
-        scope: flagValue(rest, '--scope'),
+        scope: flagValue(rest, "--scope"),
         onPrompt: ({ userCode, verificationUriComplete, expiresIn }) => {
-          out.stderr('Approve this device in your browser:');
+          out.stderr("Approve this device in your browser:");
           out.stderr(`  ${verificationUriComplete}`);
           out.stderr(`  code: ${userCode}   (expires in ${Math.round(expiresIn / 60)} min)`);
-          out.stderr('Waiting for approval...');
-        },
+          out.stderr("Waiting for approval...");
+        }
       });
-      out.stdout(`Logged in to ${credentials.acsUrl} as ${credentials.principal ?? 'unknown principal'} (scope: ${credentials.scope || 'n/a'})`);
+      out.stdout(
+        `Logged in to ${credentials.acsUrl} as ${credentials.principal ?? "unknown principal"} (scope: ${credentials.scope || "n/a"})`
+      );
       return JC_EXIT.ok;
     }
-    case 'whoami': {
+    case "whoami": {
       const stored = loadCredentials(config.stateDir);
       const mcp = loadMcpToken(config.stateDir);
       if (!stored && !mcp) {
-        out.stdout(json ? JSON.stringify({ loggedIn: false, mcpConnected: false }) : 'not logged in');
+        out.stdout(json ? JSON.stringify({ loggedIn: false, mcpConnected: false }) : "not logged in");
         return JC_EXIT.notConnected;
       }
-      out.stdout(JSON.stringify({
-        acs: stored
-          ? {
-            acsUrl: stored.acsUrl,
-            principal: stored.principal,
-            deviceId: stored.deviceId,
-            scope: stored.scope,
-            expiresAt: new Date(stored.expiresAt).toISOString(),
-            refreshable: Boolean(stored.refreshToken),
-          }
-          : null,
-        mcp: mcp ? { mcpUrl: mcp.mcpUrl, expiresAt: new Date(mcp.expiresAt).toISOString(), refreshable: Boolean(mcp.refreshToken) } : null,
-      }, null, 2));
+      out.stdout(
+        JSON.stringify(
+          {
+            acs: stored
+              ? {
+                  acsUrl: stored.acsUrl,
+                  principal: stored.principal,
+                  deviceId: stored.deviceId,
+                  scope: stored.scope,
+                  expiresAt: new Date(stored.expiresAt).toISOString(),
+                  refreshable: Boolean(stored.refreshToken)
+                }
+              : null,
+            mcp: mcp
+              ? {
+                  mcpUrl: mcp.mcpUrl,
+                  expiresAt: new Date(mcp.expiresAt).toISOString(),
+                  refreshable: Boolean(mcp.refreshToken)
+                }
+              : null
+          },
+          null,
+          2
+        )
+      );
       return JC_EXIT.ok;
     }
-    case 'logout':
+    case "logout":
       fs.rmSync(credentialsPath(config.stateDir), { force: true });
-      out.stdout('logged out (local credential removed; revoke server-side via ACS if needed)');
+      out.stdout("logged out (local credential removed; revoke server-side via ACS if needed)");
       return JC_EXIT.ok;
-    case 'doctor':
+    case "doctor":
       return runDoctor(config, out, env);
-    case 'status':
-      if (rest.includes('--local')) {
+    case "status":
+      if (rest.includes("--local")) {
         out.stdout(JSON.stringify(await localStatus(config), null, 2));
         return JC_EXIT.ok;
       }
@@ -396,6 +488,6 @@ if (isEntrypoint) {
     (error: unknown) => {
       console.error(`jace-commander: ${(error as Error).message}`);
       process.exitCode = JC_EXIT.toolFailure;
-    },
+    }
   );
 }

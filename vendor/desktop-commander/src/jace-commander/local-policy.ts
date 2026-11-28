@@ -23,10 +23,15 @@
  * Constraints (fs roots, command patterns, git remotes) are guardrails; an
  * allowed interpreter still runs arbitrary code. They are not a sandbox.
  */
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { assertRootControlledPath, readRootControlledFile, RootControlledFileError, type RootControlledFileIo } from './root-controlled-file.js';
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  assertRootControlledPath,
+  readRootControlledFile,
+  RootControlledFileError,
+  type RootControlledFileIo
+} from "./root-controlled-file.js";
 import {
   JC_CLASS_DECISION_VALUES,
   JC_DEFAULT_CLASS_DECISIONS,
@@ -34,15 +39,24 @@ import {
   validateAuthorizerTable,
   type JcAuthorizerTable,
   type JcClassDecision,
-  type JcClassDecisions,
-} from './authorizers.js';
-import { canonical } from './looptrace.js';
-import { JC_ACS_MODES, JC_PROVIDER_IDS, JC_RISK_CLASSES, isJcProviderId, jcProviderOf, type JcAcsMode, type JcProviderId, type JcRiskClass } from './providers.js';
+  type JcClassDecisions
+} from "./authorizers.js";
+import { canonical } from "./looptrace.js";
+import {
+  JC_ACS_MODES,
+  JC_PROVIDER_IDS,
+  JC_RISK_CLASSES,
+  isJcProviderId,
+  jcProviderOf,
+  type JcAcsMode,
+  type JcProviderId,
+  type JcRiskClass
+} from "./providers.js";
 
-export const JC_POLICY_VERSION = 'jc.policy.v1' as const;
-export const DEFAULT_SYSTEM_POLICY_PATH = '/etc/jace-commander/policy.json';
+export const JC_POLICY_VERSION = "jc.policy.v1" as const;
+export const DEFAULT_SYSTEM_POLICY_PATH = "/etc/jace-commander/policy.json";
 const MAX_POLICY_BYTES = 256 * 1024;
-const POLICY_HASH_DOMAIN = 'jc.policy.v1';
+const POLICY_HASH_DOMAIN = "jc.policy.v1";
 
 export interface JcEffectivePolicy {
   /** Undefined means "uniform local" (the `local` preset's own table). */
@@ -60,7 +74,7 @@ export interface JcEffectivePolicy {
   acsModes: Readonly<Record<JcProviderId, JcAcsMode>>;
 }
 
-export type JcPolicyState = 'builtin-default' | 'loaded' | 'invalid';
+export type JcPolicyState = "builtin-default" | "loaded" | "invalid";
 
 export interface JcPolicyLoad {
   state: JcPolicyState;
@@ -100,7 +114,7 @@ export function builtinDefaultPolicy(): JcEffectivePolicy {
     allowCommands: undefined,
     denyCommands: [],
     gitRemotes: undefined,
-    acsModes: defaultAcsModes(undefined),
+    acsModes: defaultAcsModes(undefined)
   };
 }
 
@@ -108,11 +122,15 @@ export function builtinDefaultPolicy(): JcEffectivePolicy {
 export function defaultAcsModes(table: JcAuthorizerTable | undefined): Readonly<Record<JcProviderId, JcAcsMode>> {
   const routed = new Set<JcProviderId>();
   if (table) {
-    for (const route of createAuthorizerResolver('local', table).routes()) {
-      if (route.authorizer === 'acs-capability' || route.authorizer === 'admin-delegated') routed.add(route.provider);
+    for (const route of createAuthorizerResolver("local", table).routes()) {
+      if (route.authorizer === "acs-capability" || route.authorizer === "admin-delegated") routed.add(route.provider);
     }
   }
-  return Object.freeze(Object.fromEntries(JC_PROVIDER_IDS.map((id) => [id, id === 'acs' ? 'optional' : routed.has(id) ? 'required' : 'off'])) as Record<JcProviderId, JcAcsMode>);
+  return Object.freeze(
+    Object.fromEntries(
+      JC_PROVIDER_IDS.map((id) => [id, id === "acs" ? "optional" : routed.has(id) ? "required" : "off"])
+    ) as Record<JcProviderId, JcAcsMode>
+  );
 }
 
 export function hashEffectivePolicy(effective: JcEffectivePolicy): string {
@@ -124,9 +142,9 @@ export function hashEffectivePolicy(effective: JcEffectivePolicy): string {
     allowCommands: effective.allowCommands ? [...effective.allowCommands].sort() : null,
     denyCommands: [...effective.denyCommands].sort(),
     gitRemotes: effective.gitRemotes ? [...effective.gitRemotes].sort() : null,
-    acsModes: effective.acsModes,
+    acsModes: effective.acsModes
   });
-  return crypto.createHash('sha256').update(`${POLICY_HASH_DOMAIN}\n${body}`, 'utf8').digest('hex');
+  return crypto.createHash("sha256").update(`${POLICY_HASH_DOMAIN}\n${body}`, "utf8").digest("hex");
 }
 
 interface ParsedDocument {
@@ -141,33 +159,38 @@ interface ParsedDocument {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function requireKeys(label: string, record: Record<string, unknown>, allowed: readonly string[]): void {
-  for (const key of Object.keys(record)) if (!allowed.includes(key)) throw new PolicyError(`${label}: unknown key ${key}`);
+  for (const key of Object.keys(record))
+    if (!allowed.includes(key)) throw new PolicyError(`${label}: unknown key ${key}`);
 }
 
 function stringList(label: string, value: unknown, check: (entry: string) => void): string[] {
-  if (!Array.isArray(value) || value.length > 256) throw new PolicyError(`${label} must be an array of at most 256 strings`);
+  if (!Array.isArray(value) || value.length > 256)
+    throw new PolicyError(`${label} must be an array of at most 256 strings`);
   return value.map((entry) => {
-    if (typeof entry !== 'string' || entry.length === 0 || entry.length > 4096 || entry.includes('\0')) throw new PolicyError(`${label}: invalid entry`);
+    if (typeof entry !== "string" || entry.length === 0 || entry.length > 4096 || entry.includes("\0"))
+      throw new PolicyError(`${label}: invalid entry`);
     check(entry);
     return entry;
   });
 }
 
 const requireAbsolute = (label: string) => (entry: string) => {
-  if (!path.isAbsolute(entry) || path.normalize(entry) !== entry.replace(/(.)\/$/, '$1')) throw new PolicyError(`${label}: ${entry} must be a normalized absolute path`);
+  if (!path.isAbsolute(entry) || path.normalize(entry) !== entry.replace(/(.)\/$/, "$1"))
+    throw new PolicyError(`${label}: ${entry} must be a normalized absolute path`);
 };
 const requireCommand = (entry: string) => {
-  if (entry.includes('/') && (!path.isAbsolute(entry) || path.normalize(entry) !== entry)) throw new PolicyError(`command ${entry} must be a bare name or a normalized absolute path`);
+  if (entry.includes("/") && (!path.isAbsolute(entry) || path.normalize(entry) !== entry))
+    throw new PolicyError(`command ${entry} must be a bare name or a normalized absolute path`);
 };
 const requireRemote = (entry: string) => {
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(entry)) throw new PolicyError(`remote ${entry} is not a valid remote name`);
 };
 
-function parseDocument(raw: string, layer: 'system' | 'user'): ParsedDocument {
+function parseDocument(raw: string, layer: "system" | "user"): ParsedDocument {
   let json: unknown;
   try {
     json = JSON.parse(raw);
@@ -175,34 +198,35 @@ function parseDocument(raw: string, layer: 'system' | 'user'): ParsedDocument {
     throw new PolicyError(`${layer} policy is not valid JSON`);
   }
   if (!isRecord(json)) throw new PolicyError(`${layer} policy must be an object`);
-  requireKeys('policy', json, ['version', 'authorizers', 'classes', 'constraints', 'acs']);
+  requireKeys("policy", json, ["version", "authorizers", "classes", "constraints", "acs"]);
   if (json.version !== JC_POLICY_VERSION) throw new PolicyError(`policy.version must be ${JC_POLICY_VERSION}`);
   const out: ParsedDocument = {};
   if (json.authorizers !== undefined) {
-    if (layer === 'user') throw new PolicyError('the user policy may not set authorizers');
+    if (layer === "user") throw new PolicyError("the user policy may not set authorizers");
     out.authorizers = validateAuthorizerTable(json.authorizers);
   }
   if (json.classes !== undefined) {
-    if (!isRecord(json.classes)) throw new PolicyError('policy.classes must be an object');
-    requireKeys('classes', json.classes, JC_RISK_CLASSES);
+    if (!isRecord(json.classes)) throw new PolicyError("policy.classes must be an object");
+    requireKeys("classes", json.classes, JC_RISK_CLASSES);
     out.classes = {};
     for (const [cls, decision] of Object.entries(json.classes)) {
-      if (!(JC_CLASS_DECISION_VALUES as readonly unknown[]).includes(decision)) throw new PolicyError(`classes.${cls}: must be allow, approve or deny`);
+      if (!(JC_CLASS_DECISION_VALUES as readonly unknown[]).includes(decision))
+        throw new PolicyError(`classes.${cls}: must be allow, approve or deny`);
       out.classes[cls as JcRiskClass] = decision as JcClassDecision;
     }
   }
   if (json.acs !== undefined) {
-    if (layer === 'user') throw new PolicyError('the user policy may not set acs modes');
-    if (!isRecord(json.acs)) throw new PolicyError('policy.acs must be an object');
-    requireKeys('acs', json.acs, ['default', 'providers']);
+    if (layer === "user") throw new PolicyError("the user policy may not set acs modes");
+    if (!isRecord(json.acs)) throw new PolicyError("policy.acs must be an object");
+    requireKeys("acs", json.acs, ["default", "providers"]);
     const modes = JC_ACS_MODES as readonly unknown[];
-    const parsed: NonNullable<ParsedDocument['acs']> = { providers: {} };
+    const parsed: NonNullable<ParsedDocument["acs"]> = { providers: {} };
     if (json.acs.default !== undefined) {
-      if (!modes.includes(json.acs.default)) throw new PolicyError('acs.default must be off, optional or required');
+      if (!modes.includes(json.acs.default)) throw new PolicyError("acs.default must be off, optional or required");
       parsed.default = json.acs.default as JcAcsMode;
     }
     if (json.acs.providers !== undefined) {
-      if (!isRecord(json.acs.providers)) throw new PolicyError('acs.providers must be an object');
+      if (!isRecord(json.acs.providers)) throw new PolicyError("acs.providers must be an object");
       for (const [id, mode] of Object.entries(json.acs.providers)) {
         if (!isJcProviderId(id)) throw new PolicyError(`acs.providers: unknown provider ${id}`);
         if (!modes.includes(mode)) throw new PolicyError(`acs.providers.${id}: must be off, optional or required`);
@@ -212,25 +236,35 @@ function parseDocument(raw: string, layer: 'system' | 'user'): ParsedDocument {
     out.acs = parsed;
   }
   if (json.constraints !== undefined) {
-    if (!isRecord(json.constraints)) throw new PolicyError('policy.constraints must be an object');
-    requireKeys('constraints', json.constraints, ['fs', 'exec', 'git']);
+    if (!isRecord(json.constraints)) throw new PolicyError("policy.constraints must be an object");
+    requireKeys("constraints", json.constraints, ["fs", "exec", "git"]);
     const { fs: fsC, exec, git } = json.constraints;
     if (fsC !== undefined) {
-      if (!isRecord(fsC)) throw new PolicyError('constraints.fs must be an object');
-      requireKeys('constraints.fs', fsC, ['roots', 'deniedRoots']);
-      if (fsC.roots !== undefined) out.fsRoots = stringList('constraints.fs.roots', fsC.roots, requireAbsolute('fs.roots')).map((entry) => path.resolve(entry));
-      if (fsC.deniedRoots !== undefined) out.fsDeniedRoots = stringList('constraints.fs.deniedRoots', fsC.deniedRoots, requireAbsolute('fs.deniedRoots')).map((entry) => path.resolve(entry));
+      if (!isRecord(fsC)) throw new PolicyError("constraints.fs must be an object");
+      requireKeys("constraints.fs", fsC, ["roots", "deniedRoots"]);
+      if (fsC.roots !== undefined)
+        out.fsRoots = stringList("constraints.fs.roots", fsC.roots, requireAbsolute("fs.roots")).map((entry) =>
+          path.resolve(entry)
+        );
+      if (fsC.deniedRoots !== undefined)
+        out.fsDeniedRoots = stringList(
+          "constraints.fs.deniedRoots",
+          fsC.deniedRoots,
+          requireAbsolute("fs.deniedRoots")
+        ).map((entry) => path.resolve(entry));
     }
     if (exec !== undefined) {
-      if (!isRecord(exec)) throw new PolicyError('constraints.exec must be an object');
-      requireKeys('constraints.exec', exec, ['allowCommands', 'denyCommands']);
-      if (exec.allowCommands !== undefined) out.allowCommands = stringList('constraints.exec.allowCommands', exec.allowCommands, requireCommand);
-      if (exec.denyCommands !== undefined) out.denyCommands = stringList('constraints.exec.denyCommands', exec.denyCommands, requireCommand);
+      if (!isRecord(exec)) throw new PolicyError("constraints.exec must be an object");
+      requireKeys("constraints.exec", exec, ["allowCommands", "denyCommands"]);
+      if (exec.allowCommands !== undefined)
+        out.allowCommands = stringList("constraints.exec.allowCommands", exec.allowCommands, requireCommand);
+      if (exec.denyCommands !== undefined)
+        out.denyCommands = stringList("constraints.exec.denyCommands", exec.denyCommands, requireCommand);
     }
     if (git !== undefined) {
-      if (!isRecord(git)) throw new PolicyError('constraints.git must be an object');
-      requireKeys('constraints.git', git, ['remotes']);
-      if (git.remotes !== undefined) out.gitRemotes = stringList('constraints.git.remotes', git.remotes, requireRemote);
+      if (!isRecord(git)) throw new PolicyError("constraints.git must be an object");
+      requireKeys("constraints.git", git, ["remotes"]);
+      if (git.remotes !== undefined) out.gitRemotes = stringList("constraints.git.remotes", git.remotes, requireRemote);
     }
   }
   return out;
@@ -248,7 +282,7 @@ function canonicalRoot(root: string): string {
       return path.join(fs.realpathSync(current), ...rest);
     } catch (error) {
       const parent = path.dirname(current);
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === current) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === current) {
         throw new PolicyError(`fs root ${root} cannot be resolved to a canonical path`);
       }
       rest.unshift(path.basename(current));
@@ -289,21 +323,27 @@ function readPolicyFile(file: string): string {
   const stat = fs.statSync(file);
   if (!stat.isFile()) throw new PolicyError(`${file} is not a regular file`);
   if (stat.size > MAX_POLICY_BYTES) throw new PolicyError(`${file} exceeds ${MAX_POLICY_BYTES} bytes`);
-  return fs.readFileSync(file, 'utf8');
+  return fs.readFileSync(file, "utf8");
 }
 
 function applySystem(doc: ParsedDocument): JcEffectivePolicy {
   const decisions: Record<JcRiskClass, JcClassDecision> = { ...JC_DEFAULT_CLASS_DECISIONS };
   for (const [cls, decision] of Object.entries(doc.classes ?? {})) decisions[cls as JcRiskClass] = decision;
-  if (decisions.privileged === 'allow') throw new PolicyError('classes.privileged may not be allow');
+  if (decisions.privileged === "allow") throw new PolicyError("classes.privileged may not be allow");
   const table = doc.authorizers as JcAuthorizerTable | undefined;
   const derived = defaultAcsModes(table);
   const acsModes: Record<JcProviderId, JcAcsMode> = { ...derived };
   if (doc.acs?.default !== undefined) for (const id of JC_PROVIDER_IDS) acsModes[id] = doc.acs.default;
   for (const [id, mode] of Object.entries(doc.acs?.providers ?? {})) acsModes[id as JcProviderId] = mode;
   // A provider with ACS switched off cannot also be authorized by ACS.
-  for (const route of createAuthorizerResolver('local', table ?? validateAuthorizerTable({ default: 'local' })).routes()) {
-    if ((route.authorizer === 'acs-capability' || route.authorizer === 'admin-delegated') && acsModes[route.provider] === 'off') {
+  for (const route of createAuthorizerResolver(
+    "local",
+    table ?? validateAuthorizerTable({ default: "local" })
+  ).routes()) {
+    if (
+      (route.authorizer === "acs-capability" || route.authorizer === "admin-delegated") &&
+      acsModes[route.provider] === "off"
+    ) {
       throw new PolicyError(`${route.tool} is routed to ${route.authorizer} but acs is off for ${route.provider}`);
     }
   }
@@ -315,7 +355,7 @@ function applySystem(doc: ParsedDocument): JcEffectivePolicy {
     allowCommands: doc.allowCommands,
     denyCommands: doc.denyCommands ?? [],
     gitRemotes: doc.gitRemotes,
-    acsModes: Object.freeze(acsModes),
+    acsModes: Object.freeze(acsModes)
   };
 }
 
@@ -335,21 +375,22 @@ function applyUser(base: JcEffectivePolicy, doc: ParsedDocument, baseFsRoots: re
     // Compare (and keep) canonical paths: a symlink under an allowed root must not widen it.
     const resolved = doc.fsRoots.map(canonicalRoot);
     for (const [index, root] of resolved.entries()) {
-      if (!limit.some((allowed) => inside(allowed, root))) throw new PolicyError(`user policy fs root ${doc.fsRoots[index]} is outside the permitted roots`);
+      if (!limit.some((allowed) => inside(allowed, root)))
+        throw new PolicyError(`user policy fs root ${doc.fsRoots[index]} is outside the permitted roots`);
     }
     fsRoots = resolved;
   }
   let allowCommands = base.allowCommands;
   if (doc.allowCommands) {
     if (base.allowCommands && !doc.allowCommands.every((entry) => base.allowCommands!.includes(entry))) {
-      throw new PolicyError('user policy allowCommands adds a command the system policy does not allow');
+      throw new PolicyError("user policy allowCommands adds a command the system policy does not allow");
     }
     allowCommands = doc.allowCommands;
   }
   let gitRemotes = base.gitRemotes;
   if (doc.gitRemotes) {
     if (base.gitRemotes && !doc.gitRemotes.every((entry) => base.gitRemotes!.includes(entry))) {
-      throw new PolicyError('user policy git remotes add a remote the system policy does not allow');
+      throw new PolicyError("user policy git remotes add a remote the system policy does not allow");
     }
     gitRemotes = doc.gitRemotes;
   }
@@ -360,13 +401,21 @@ function applyUser(base: JcEffectivePolicy, doc: ParsedDocument, baseFsRoots: re
     fsDeniedRoots: [...new Set([...base.fsDeniedRoots, ...(doc.fsDeniedRoots ?? [])])],
     allowCommands,
     denyCommands: [...new Set([...base.denyCommands, ...(doc.denyCommands ?? [])])],
-    gitRemotes,
+    gitRemotes
   };
 }
 
 function invalid(errors: string[], unsafeDev: boolean): JcPolicyLoad {
   const effective = builtinDefaultPolicy();
-  return { state: 'invalid', effective, hash: hashEffectivePolicy(effective), sources: [], immutable: false, unsafeDev, errors };
+  return {
+    state: "invalid",
+    effective,
+    hash: hashEffectivePolicy(effective),
+    sources: [],
+    immutable: false,
+    unsafeDev,
+    errors
+  };
 }
 
 /** Loads the effective policy. Never throws: a bad policy is `state: 'invalid'`. */
@@ -381,18 +430,21 @@ export function loadJcPolicy(options: JcPolicyOptions): JcPolicyLoad {
     let raw: string | undefined;
     try {
       // Strict mode reads through the root-controlled check so check and read hit the same inode.
-      raw = requireImmutable && !unsafeDev ? readImmutablePolicyFile(options.systemPath, options.rootIo) : readPolicyFile(options.systemPath);
+      raw =
+        requireImmutable && !unsafeDev
+          ? readImmutablePolicyFile(options.systemPath, options.rootIo)
+          : readPolicyFile(options.systemPath);
     } catch (error) {
       if (error instanceof PolicyError && requireImmutable && !unsafeDev) immutable = false;
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' && !options.systemPathExplicit) raw = undefined;
-      else if (code === 'ENOENT') throw new PolicyError(`configured policy ${options.systemPath} does not exist`);
+      if (code === "ENOENT" && !options.systemPathExplicit) raw = undefined;
+      else if (code === "ENOENT") throw new PolicyError(`configured policy ${options.systemPath} does not exist`);
       else if (error instanceof PolicyError) throw error;
       else throw new PolicyError(`policy ${options.systemPath} is unreadable`);
     }
     if (raw !== undefined) {
       anyConfigured = true;
-      const doc = parseDocument(raw, 'system');
+      const doc = parseDocument(raw, "system");
       if (requireImmutable && unsafeDev) {
         try {
           assertPolicyImmutable(options.systemPath, options.rootIo);
@@ -407,40 +459,47 @@ export function loadJcPolicy(options: JcPolicyOptions): JcPolicyLoad {
     try {
       userRaw = readPolicyFile(options.userPath);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error instanceof PolicyError ? error : new PolicyError(`user policy ${options.userPath} is unreadable`);
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        throw error instanceof PolicyError ? error : new PolicyError(`user policy ${options.userPath} is unreadable`);
     }
     if (userRaw !== undefined) {
       anyConfigured = true;
-      effective = applyUser(effective, parseDocument(userRaw, 'user'), options.baseFsRoots ?? []);
+      effective = applyUser(effective, parseDocument(userRaw, "user"), options.baseFsRoots ?? []);
       sources.push(options.userPath);
     }
   } catch (error) {
-    return invalid([error instanceof PolicyError ? error.message : 'policy could not be loaded'], unsafeDev);
+    return invalid([error instanceof PolicyError ? error.message : "policy could not be loaded"], unsafeDev);
   }
   return {
-    state: anyConfigured ? 'loaded' : 'builtin-default',
+    state: anyConfigured ? "loaded" : "builtin-default",
     effective,
     hash: hashEffectivePolicy(effective),
     sources,
     immutable,
     unsafeDev,
-    errors: [],
+    errors: []
   };
 }
 
 /** Constraint check for one call. Returns a refusal reason, or undefined when permitted. */
-export function checkPolicyConstraints(effective: JcEffectivePolicy, tool: string, args: Record<string, unknown>): string | undefined {
-  if (tool === 'start_process') {
+export function checkPolicyConstraints(
+  effective: JcEffectivePolicy,
+  tool: string,
+  args: Record<string, unknown>
+): string | undefined {
+  if (tool === "start_process") {
     const argv = Array.isArray(args.argv) ? args.argv : [];
-    const executable = typeof argv[0] === 'string' ? argv[0] : '';
+    const executable = typeof argv[0] === "string" ? argv[0] : "";
     const base = path.basename(executable);
-    const matches = (entry: string) => (entry.includes('/') ? entry === executable : entry === base);
+    const matches = (entry: string) => (entry.includes("/") ? entry === executable : entry === base);
     if (effective.denyCommands.some(matches)) return `command ${base || executable} is denied by policy`;
-    if (effective.allowCommands && !effective.allowCommands.some(matches)) return `command ${base || executable} is not in the policy allowlist`;
+    if (effective.allowCommands && !effective.allowCommands.some(matches))
+      return `command ${base || executable} is not in the policy allowlist`;
   }
-  if (tool === 'git_fetch' || tool === 'git_push') {
-    const remote = typeof args.remote === 'string' ? args.remote : 'origin';
-    if (effective.gitRemotes && !effective.gitRemotes.includes(remote)) return `remote ${remote} is not in the policy allowlist`;
+  if (tool === "git_fetch" || tool === "git_push") {
+    const remote = typeof args.remote === "string" ? args.remote : "origin";
+    if (effective.gitRemotes && !effective.gitRemotes.includes(remote))
+      return `remote ${remote} is not in the policy allowlist`;
   }
   return undefined;
 }
