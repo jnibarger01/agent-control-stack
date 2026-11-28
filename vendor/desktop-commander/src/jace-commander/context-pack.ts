@@ -21,7 +21,6 @@
  * budget is an upper bound on the estimate, which is what keeps it deterministic.
  */
 import { createHash } from "node:crypto";
-import { isAbsolute } from "node:path";
 import { openContained, type JcFsPolicy, type OpenedPath } from "./filesystem.js";
 import { IntegrationError } from "./integrations.js";
 import { JC_TOOL_ARGUMENT_SCHEMAS } from './argument-schemas.generated.js';
@@ -489,13 +488,6 @@ export interface ContextPackRequest {
 }
 
 /** The read-only tool entry point: resolve every source, then assemble. */
-/** Mirrors the canonical ABSOLUTE schema: an absolute path of at most 4096 characters with no NUL. */
-function isCanonicalAbsolutePath(value: unknown): value is string {
-  return (
-    typeof value === "string" && value.length > 0 && value.length <= 4096 && !value.includes("\0") && isAbsolute(value)
-  );
-}
-
 /**
  * Validates the request against the canonical context_pack schema (the generated mirror of
  * packages/jc-tool-manifest) before any source is read. There is no separate hand-written definition.
