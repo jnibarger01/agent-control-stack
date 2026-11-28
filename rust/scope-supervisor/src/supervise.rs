@@ -9,6 +9,8 @@
 //! terminates the workload and is reported so ACS can classify the attempt as
 //! unknown.
 
+use nix::fcntl::{fcntl, FcntlArg, FdFlag};
+use std::fs::read_dir;
 use std::{
     collections::BTreeMap,
     io::{self, BufRead, Read, Write},
@@ -348,6 +350,19 @@ pub(crate) fn validate(request: &Request) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Prevent leaked parent descriptors from crossing exec into a workload.
+fn seal_inherited_descriptors() {
+    if let Ok(entries) = read_dir("/proc/self/fd") {
+        for entry in entries.flatten() {
+            if let Ok(fd) = entry.file_name().to_string_lossy().parse::<std::os::fd::RawFd>() {
+                if fd > 2 {
+                    let _ = fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC));
+                }
+            }
+        }
+    }
+}
+
 fn spawn_control_reader(
     mut input: impl BufRead + Send + 'static,
     session_id: String,
@@ -641,6 +656,10 @@ fn supervise<'a>(request: &'a Request, input: impl BufRead + Send + 'static) -> 
         tx.clone(),
     );
 
+    // A CI harness can leak descriptors without CLOEXEC into the helper.
+    // Mark every inherited descriptor above stdio close-on-exec so the
+    // workload receives only the fresh pipes Rust wires for it.
+    seal_inherited_descriptors();
     // Every fd the helper holds is close-on-exec; the workload gets fresh pipes
     // and no stdin, so the control channel is not reachable from the scope.
     let spawned = Command::new(&request.command)
