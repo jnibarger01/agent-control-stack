@@ -56,6 +56,11 @@ jobs:
       - name: Build native artifacts
         run: npm run build:native
 
+      # Internal workspace packages must have compiled exports before Vitest can
+      # resolve them; npm ci alone leaves machine-controller's dist missing.
+      - name: Build TypeScript workspace packages
+        run: npm exec tsc -- -b
+
       - name: Audit chain parity (Rust verifier against TypeScript, read-only)
         run: npm run test:audit-chain-parity
 
