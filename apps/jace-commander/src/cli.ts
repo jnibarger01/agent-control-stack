@@ -14,7 +14,21 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { executorLeaseRequired, startManagedJcExecutorLease } from './executor-lease.js';
+import {
+  defaultExecutorLockDir,
+  executorLeaseRequired,
+  holdJcExecutorLease,
+  isProcessAlive,
+  readLinuxProcessIdentity,
+  verifyJcReleaseIdentity,
+  type HeldExecutorLease,
+} from './executor-lease.js';
+
+/** Executor lease timing: a 3-minute deadline renewed every minute, with a 10 s dead-owner grace. */
+const EXECUTOR_LEASE_TTL_MS = 180_000;
+const EXECUTOR_LEASE_RENEW_MS = 60_000;
+const EXECUTOR_LEASE_GRACE_MS = 10_000;
+const EXECUTOR_LEASE_ACQUIRE_WINDOW_MS = 20_000;
 import { CLI_COMMANDS, CliUsageError, helpText, parseArgs, resolveCommand } from './cli-commands.js';
 import { loadJcConfig, type JcConfig } from './config.js';
 import { credentialsPath, deviceLogin, loadCredentials } from './device-login.js';
@@ -273,30 +287,59 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
         }
       }
       if (executorLeaseRequired(mode)) {
-        // The canonical ACS executor slot is claimed BEFORE any tool is served.
-        // Holding it grants no permission to act; ACS still authorizes every call.
-        const started = startManagedJcExecutorLease({
-          env,
-          entrypoint: process.argv[1] ?? '',
-          pid: process.pid,
-          instanceId: `jc-${process.pid}-${randomUUID()}`,
-          onLost: (reason) => {
-            out.stderr(`jace-commander: executor lease lost (${reason}); stopping`);
-            process.exit(JC_EXIT.authorityUnavailable);
-          },
-        });
-        if (!started.ok) {
-          const holder = started.blockedBy !== undefined ? `, held by pid ${started.blockedBy}` : '';
-          out.stderr(`jace-commander: managed executor lease unavailable (${started.reason}${holder}); managed mode runs only from an installed release (use --preset local for development); refusing to serve`);
+        // The managed executor claims the ACS singleton slot before serving any tool.
+        // A duplicate, unreadable or unidentifiable lease refuses at once; a transient
+        // race or a dead owner still inside its grace window is retried for a bounded time.
+        // Only a verified installed release may claim the slot. A development checkout,
+        // a vendored copy, or a release without a git commit is refused here, before it
+        // can occupy the slot that ACS reserves for the recognized executor. There is no
+        // fallback identity: an unverifiable release refuses to serve.
+        const verified = verifyJcReleaseIdentity(process.argv[1] ?? '');
+        if (!verified.ok) {
+          out.stderr(`jace-commander: managed mode requires a verified installed release (${verified.reason}: ${verified.detail}); refusing to claim the executor lease`);
           return JC_EXIT.authorityUnavailable;
         }
-        // A signal must release the lease; default signal handling skips 'exit' handlers.
-        for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
-          process.once(signal, () => {
-            started.lease.release();
-            process.exit(0);
+        const identity = { releaseRoot: verified.releaseRoot, releaseCommit: verified.releaseCommit };
+        const deadline = Date.now() + EXECUTOR_LEASE_ACQUIRE_WINDOW_MS;
+        let lease: HeldExecutorLease | undefined;
+        for (;;) {
+          const attempt = holdJcExecutorLease({
+            lockDir: defaultExecutorLockDir(env),
+            pid: process.pid,
+            instanceId: `jc-${process.pid}-${randomUUID()}`,
+            ...identity,
+            nowMs: Date.now(),
+            ttlMs: EXECUTOR_LEASE_TTL_MS,
+            graceMs: EXECUTOR_LEASE_GRACE_MS,
+            renewMs: EXECUTOR_LEASE_RENEW_MS,
+            isAlive: isProcessAlive,
+            readIdentity: readLinuxProcessIdentity,
+            onLost: (reason) => {
+              out.stderr(`jace-commander: executor lease lost (${reason}); stopping to fail closed`);
+              process.exit(JC_EXIT.authorityUnavailable);
+            },
           });
+          if (attempt.ok) {
+            lease = attempt.lease;
+            break;
+          }
+          const transient = attempt.reason === 'stale-within-grace' || attempt.reason === 'takeover-in-progress' || attempt.reason === 'lost-race';
+          if (!transient || Date.now() >= deadline) {
+            const holder = attempt.blockedBy === undefined ? '' : `, holder pid ${attempt.blockedBy}`;
+            out.stderr(`jace-commander: executor lease unavailable (${attempt.reason}${holder}); refusing to serve`);
+            return JC_EXIT.authorityUnavailable;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1000));
         }
+        if (!lease) return JC_EXIT.authorityUnavailable;
+        const held = lease;
+        const stop = (code: number) => {
+          held.release();
+          process.exit(code);
+        };
+        process.once('SIGTERM', () => stop(0));
+        process.once('SIGINT', () => stop(0));
+        out.stderr(`jace-commander: holding executor lease as pid ${process.pid} (release ${identity.releaseCommit})`);
       }
       const server = createJcServer(config, mode);
       await server.connect(new StdioServerTransport());

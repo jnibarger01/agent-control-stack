@@ -27,7 +27,7 @@ const base = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'jc-pin-test-'));
 
 function stageRelease(name, { readOnly = true, releaseJson = true } = {}) {
   const dir = path.join(base, name);
-  fs.mkdirSync(dir);
+  fs.mkdirSync(dir, { recursive: true });
   fs.cpSync(path.join(app, 'dist'), path.join(dir, 'dist'), { recursive: true });
   fs.copyFileSync(path.join(app, 'package.json'), path.join(dir, 'package.json'));
   fs.symlinkSync(path.join(repo, 'node_modules'), path.join(dir, 'node_modules'));
@@ -35,7 +35,9 @@ function stageRelease(name, { readOnly = true, releaseJson = true } = {}) {
   if (readOnly) spawnSync('chmod', ['-R', 'a-w', dir]);
   return dir;
 }
-const release = stageRelease('releases/1.0.0-0c0ffee5ab1e'.replace('/', '-'));
+// The installer's real layout: <prefix>/releases/<version>-<commit> behind <prefix>/current.
+// A managed JC child only claims the executor lease from inside <prefix>/releases.
+const release = stageRelease('releases/1.0.0-0c0ffee5ab1e');
 const current = path.join(base, 'current');
 fs.symlinkSync(release, current);
 const writable = stageRelease('writable', { readOnly: false });
@@ -50,8 +52,8 @@ const env = (overrides = {}) => {
     DC_CMD: process.execPath, JC_ACS_PUBLIC_KEY: 'test-key', JC_ACS_KEY_ID: 'test-key-id', JC_RUNTIME_ID: 'jc-pin-test',
     DC_GATEWAY_EXECUTION_TOKEN: EXECUTION_TOKEN, JC_ACS_AUTHORITY_TOKEN: 'read-only-authority',
     JC_STATE_DIR: path.join(base, 'state'), JC_REQUIRE_INSTALLED_RELEASE: '1', JC_RUNTIME_DIR: current,
-    // Isolate the canonical executor lease from the real ~/.desktop-commander.
-    DESKTOP_COMMANDER_EXECUTOR_LOCK_DIR: path.join(base, 'lock'),
+    // Never let a test runtime claim the developer's real executor lease.
+    DESKTOP_COMMANDER_EXECUTOR_LOCK_DIR: path.join(base, 'locks'),
     ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}),
   };
   for (const [key, entry] of Object.entries(overrides)) {
