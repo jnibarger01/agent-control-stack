@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { redactContext } from '../dist/context-pack.js';
-import { loadRedactionVectors } from '../../../tests/fixtures/jc-context-redaction.mjs';
+import { loadRedactionVectors } from './fixtures/jc-context-redaction.mjs';
 
 // The same vectors run against the vendor copy (vendor/desktop-commander/test/test-jace-commander-context-pack.js).
-const vectors = loadRedactionVectors(JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/jc-context-redaction.json', import.meta.url), 'utf8')));
+const vectors = loadRedactionVectors(JSON.parse(fs.readFileSync(new URL('./fixtures/jc-context-redaction.json', import.meta.url), 'utf8')));
 for (const v of vectors) {
   const r = redactContext(v.input);
   for (const s of v.absent ?? []) assert.ok(!r.text.includes(s), `${v.name}: leaked ${JSON.stringify(s)}`);
