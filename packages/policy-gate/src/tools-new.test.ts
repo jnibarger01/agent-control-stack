@@ -28,7 +28,6 @@ function createApprovedWorkItem(store: SqliteWorkItemStore, intent: string) {
     risk: "low",
     status: "pending_policy",
   });
-  // Transition to approved (bypassing policy for test setup)
   store.transition(workItem.id, "approved", { actor: "test", requestHash: "test" } as any);
   return workItem;
 }
