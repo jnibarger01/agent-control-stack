@@ -95,7 +95,10 @@ const mcp = {
 };
 
 /** Tools that must stay frozen in both mcp-tools.json and the compatibility baseline. */
-const frozenRequiredToolNames = [...workItemToolNames, ...portfolioToolNames] as const;
+const frozenRequiredToolNames = [
+  ...workItemToolNames.filter((name) => name !== "policy.evaluate"),
+  ...portfolioToolNames
+] as const;
 
 assertFrozenToolCoverage(
   "generated mcp-tools catalog",

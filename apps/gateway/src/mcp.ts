@@ -580,7 +580,7 @@ function bindAuthenticatedActor(
   auth: McpAuthenticatedRequest,
   actor: string
 ): unknown {
-  if (name === "create_work_item") {
+  if (name === "create_work_item" || name === "policy.evaluate") {
     // MCP identities are agents; caller-supplied requester/requesterSubject are untrusted.
     return { ...requestObject(args), requester: "agent", requesterSubject: actor };
   }
@@ -643,9 +643,14 @@ function mcpToolDefinitions(includeDirectAgent: boolean, advertiseOAuth: boolean
 function isMutatingTool(name: McpToolName): boolean {
   if (name === directAgentToolName) return true;
   if (isPortfolioTool(name)) return false;
-  return !["get_work_item", "list_work_items", "explain_policy", "open_acs_dashboard", "get_execution_detail"].includes(
-    name
-  );
+  return ![
+    "get_work_item",
+    "list_work_items",
+    "explain_policy",
+    "policy.evaluate",
+    "open_acs_dashboard",
+    "get_execution_detail"
+  ].includes(name);
 }
 
 function isPortfolioTool(name: McpToolName): name is (typeof portfolioToolNames)[number] {

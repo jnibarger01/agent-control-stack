@@ -389,6 +389,7 @@ export const gatewayMcpInputSchemas = {
   reject_work_item: reasonSchema,
   cancel_work_item: reasonSchema,
   explain_policy: explainPolicyInputSchema,
+  "policy.evaluate": createWorkItemSchema.extend({ dry_run: z.literal(true) }).strict(),
   open_acs_dashboard: z.object({}),
   get_execution_detail: idSchema,
   "portfolio.get_summary": z.object({}).strict(),
@@ -411,6 +412,7 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
     case "get_work_item":
     case "list_work_items":
     case "explain_policy":
+    case "policy.evaluate":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -435,6 +437,7 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
     case "get_work_item":
     case "list_work_items":
     case "explain_policy":
+    case "policy.evaluate":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -482,6 +485,8 @@ export function mcpToolDescription(name: McpToolName): string {
       return "Cancel a work item through the work-item state machine.";
     case "explain_policy":
       return "Read-only policy explain for a candidate action: decision, matched rule ids, and action hash. Does not execute or record.";
+    case "policy.evaluate":
+      return "Dry-run policy and contract admission for a proposed work item. Returns reason codes without persisting state or creating approval.";
     case "portfolio.get_summary":
       return "Read the Visualizer GitHub portfolio summary. This never mutates GitHub.";
     case "portfolio.list_repositories":

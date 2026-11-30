@@ -1,6 +1,7 @@
 import { ControlStackError, stableHash } from "@agent-control-stack/shared";
 import {
   type ApprovalGrant,
+  createWorkItemSchema,
   approvalRequestHash,
   approvalRequestSchema,
   cancelRequestSchema,
@@ -19,6 +20,7 @@ import { isAuthoritativeRoutingEnabled } from "@agent-control-stack/actor-router
 import { z } from "zod";
 import { evaluateContractAdmission } from "./contracts.js";
 import { explainPolicy } from "./explain.js";
+import { previewWorkItemPolicy } from "./preview.js";
 import { ACS_ADMIN_APPROVER } from "./execution-mode.js";
 import type { PolicyContext, PolicyDecision, PolicyEngine, PolicyEvaluation, PolicyOperation } from "./policy.js";
 
@@ -30,7 +32,8 @@ export const workItemToolNames = [
   "unblock_work_item",
   "reject_work_item",
   "cancel_work_item",
-  "explain_policy"
+  "explain_policy",
+  "policy.evaluate"
 ] as const;
 
 // Note: claim_next_approved_work_item and claim_approved_work_item_by_id are
@@ -39,6 +42,7 @@ export const workItemToolNames = [
 // createWorkItemTools()/gateWorkerClaim(ById), never off this name list.
 
 const idInputSchema = z.object({ id: z.string().min(1) });
+const policyEvaluateInputSchema = createWorkItemSchema.extend({ dry_run: z.literal(true) }).strict();
 const unblockInputSchema = idInputSchema.extend({ actor: z.string().min(1) });
 const claimInputSchema = z.object({
   workerId: z.string().min(1),
@@ -632,6 +636,10 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
     },
     explain_policy(input: unknown) {
       return explainPolicy(input);
+    },
+    "policy.evaluate"(input: unknown) {
+      const { dry_run: _dryRun, ...candidate } = policyEvaluateInputSchema.parse(input);
+      return previewWorkItemPolicy(policy, candidate);
     },
     approve_work_item(input: unknown): { decision: PolicyDecision; workItem: WorkItem; approvals: ApprovalGrant[] } {
       return gateApproval(store, policy, input);
