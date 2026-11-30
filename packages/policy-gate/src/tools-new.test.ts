@@ -4,8 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SqliteWorkItemStore } from "@agent-control-stack/work-items";
 import { ControlStackError } from "@agent-control-stack/shared";
-import { createPolicyEngine, createWorkItemTools } from "./index.js";
-import { executionActionHash } from "@agent-control-stack/work-items";
+import { createPolicyEngine, createWorkItemTools, executionActionHash } from "./index.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -18,6 +17,21 @@ function openStore(): SqliteWorkItemStore {
   return new SqliteWorkItemStore(join(dir, "control.db"));
 }
 
+function createApprovedWorkItem(store: SqliteWorkItemStore, intent: string) {
+  const workItem = store.create({
+    title: "Test",
+    requester: "user",
+    intent,
+    target: {},
+    requestedActions: [{ kind: "noop", description: "noop", params: {} }],
+    risk: "low",
+    status: "pending_policy",
+  });
+  // Transition to approved (bypassing policy for test setup)
+  store.transition(workItem.id, "approved", { actor: "test", requestHash: "test" } as any);
+  return workItem;
+}
+
 describe("new policy-gate tools (claim, actor, capability, trace, redaction, receipt, kill_switch)", () => {
   const policy = createPolicyEngine();
 
@@ -25,15 +39,7 @@ describe("new policy-gate tools (claim, actor, capability, trace, redaction, rec
     const store = openStore();
     const tools = createWorkItemTools(store, policy);
 
-    const workItem = store.create({
-      title: "Test",
-      requester: "user",
-      intent: "test claim",
-      target: {},
-      requestedActions: [{ kind: "noop", description: "noop", params: {} }],
-      risk: "low",
-      status: "approved",
-    });
+    const workItem = createApprovedWorkItem(store, "test claim");
     const actionHash = executionActionHash(workItem);
 
     const result = tools["work_item.claim"]({
@@ -53,15 +59,7 @@ describe("new policy-gate tools (claim, actor, capability, trace, redaction, rec
     const store = openStore();
     const tools = createWorkItemTools(store, policy);
 
-    const workItem = store.create({
-      title: "Test",
-      requester: "user",
-      intent: "test claim",
-      target: {},
-      requestedActions: [{ kind: "noop", description: "noop", params: {} }],
-      risk: "low",
-      status: "approved",
-    });
+    const workItem = createApprovedWorkItem(store, "test claim");
 
     expect(() =>
       tools["work_item.claim"]({
@@ -76,15 +74,7 @@ describe("new policy-gate tools (claim, actor, capability, trace, redaction, rec
     const store = openStore();
     const tools = createWorkItemTools(store, policy);
 
-    const workItem = store.create({
-      title: "Test",
-      requester: "user",
-      intent: "test release",
-      target: {},
-      requestedActions: [{ kind: "noop", description: "noop", params: {} }],
-      risk: "low",
-      status: "approved",
-    });
+    const workItem = createApprovedWorkItem(store, "test release");
     const actionHash = executionActionHash(workItem);
 
     const claimed = tools["work_item.claim"]({
@@ -232,15 +222,7 @@ describe("new policy-gate tools (claim, actor, capability, trace, redaction, rec
     const store = openStore();
     const tools = createWorkItemTools(store, policy);
 
-    const workItem = store.create({
-      title: "Test",
-      requester: "user",
-      intent: "original",
-      target: {},
-      requestedActions: [{ kind: "noop", description: "noop", params: {} }],
-      risk: "low",
-      status: "approved",
-    });
+    const workItem = createApprovedWorkItem(store, "original");
     const actionHash = executionActionHash(workItem);
 
     const match = tools["envelope.diff"]({
