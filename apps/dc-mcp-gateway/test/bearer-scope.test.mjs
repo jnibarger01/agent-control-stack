@@ -11,7 +11,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { classifyBearer, bearerChallenge } from '../auth-health.js';
+import { classifyBearer, bearerChallenge, bearerRejectionStatus } from '../auth-health.js';
 
 const KEY = 'test-signing-key-not-a-secret';
 const ISS = 'https://gw.example.test';
@@ -57,4 +57,11 @@ test('an identity-only token keeps its client identity for attribution, but gran
 test('the insufficient_scope challenge names the error, not an unrelated reason', () => {
   const challenge = bearerChallenge('Bearer realm="x"', 'insufficient_scope');
   assert.match(challenge, /error="insufficient_scope"/);
+});
+
+test('a token missing the mcp scope is refused with 403 so clients step up instead of refreshing', () => {
+  assert.equal(bearerRejectionStatus('insufficient_scope'), 403);
+  for (const reason of ['missing', 'expired', 'wrong_audience', 'wrong_issuer', 'bad_signature', 'malformed']) {
+    assert.equal(bearerRejectionStatus(reason), 401, reason);
+  }
 });

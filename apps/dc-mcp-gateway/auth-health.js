@@ -82,6 +82,14 @@ export function bearerChallenge(base, reason) {
 }
 
 /**
+ * RFC 6750 section 3.1: a valid token that lacks the required scope is a 403, so an MCP client steps up its scopes
+ * instead of refreshing the same grant. Every other rejection is a 401.
+ */
+export function bearerRejectionStatus(reason) {
+  return reason === "insufficient_scope" ? 403 : 401;
+}
+
+/**
  * Decide what a presented refresh token means.
  *
  * Rotation is strict: a token that was already used is never accepted again, and nothing about a previous response is
