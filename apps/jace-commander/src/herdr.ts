@@ -100,9 +100,10 @@ export function herdrEnv(source: NodeJS.ProcessEnv, socket: HerdrSocketResolutio
   return env;
 }
 
-function isSocket(target: string): boolean {
+function isSocket(target: string, uid: number | undefined): boolean {
   try {
-    return fs.statSync(target).isSocket();
+    const stat = fs.lstatSync(target);
+    return stat.isSocket() && (uid === undefined || stat.uid === uid);
   } catch {
     return false;
   }
@@ -147,7 +148,7 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
   /** Every call needs a proven sandbox; calls that talk to the core also need its socket to exist already. */
   const prepare = (needsCore: boolean): { argv: (inner: string[]) => string[]; env: NodeJS.ProcessEnv } | Result => {
     if (!socket.ok) return { ok: false, error: { kind: 'invalid_config', message: socket.message } };
-    if (needsCore && !isSocket(socket.socket)) {
+    if (needsCore && !isSocket(socket.socket, uid)) {
       return {
         ok: false,
         error: { kind: 'core_unreachable', message: `no herdr-core socket for session ${socket.session}; start herdr-core first (JC never starts it)` }
@@ -162,11 +163,13 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
       throw error;
     }
     const bwrap = workload.policy.isolation === 'bwrap';
-    const bindBack = needsCore ? [socket.socket] : [];
+    const privateSocket = needsCore && bwrap
+      ? { source: socket.socket, target: `/tmp/herdr-core/${socket.session}.sock` }
+      : undefined;
     return {
-      // The runtime dir is masked in the sandbox; only the core socket itself is bound back.
-      argv: (inner) => sandboxArgv(workload.policy, ['hc', ...inner], '/', { network: 'none', bindBack }),
-      env: bwrap ? { ...baseEnv, TMPDIR: '/tmp' } : baseEnv
+      // The runtime dir stays masked; only the checked socket enters private /tmp.
+      argv: (inner) => sandboxArgv(workload.policy, ['hc', ...inner], '/', { network: 'none', privateSocket }),
+      env: bwrap ? { ...baseEnv, HC_SOCKET: privateSocket?.target ?? socket.socket, XDG_RUNTIME_DIR: '/tmp', TMPDIR: '/tmp' } : baseEnv
     };
   };
 

@@ -84,18 +84,21 @@ try {
   assert.equal(noBwrap.error.kind, 'JC_SANDBOX_UNAVAILABLE');
   await assert.rejects(fs.access(record('argv.json')), 'hc must not run when the sandbox self-test fails');
 
-  // 4. With bwrap, hc runs under sandboxArgv: no network, cwd /, only the core socket bound back.
+  // 4. With bwrap, hc runs under sandboxArgv: no network, cwd /, only the core socket at private /tmp.
   const sandboxed = createHerdrHandlers({ env: envFor(), workload: workload({ isolation: 'bwrap', bwrapPath: fakeBwrap }) });
   const viaBwrap = await sandboxed.read({ terminal: 't1' });
   assert.equal(viaBwrap.ok, true, JSON.stringify(viaBwrap));
   const bwrapArgs = await readJson('bwrap.json');
   assert.ok(bwrapArgs.includes('--unshare-net'), 'hc runs without network');
   assert.ok(bwrapArgs.includes('--unshare-pid'), 'hc runs in its own pid namespace');
-  const bind = bwrapArgs.indexOf('--bind');
-  assert.ok(bind >= 0 && bwrapArgs[bind + 1] === socketPath && bwrapArgs[bind + 2] === socketPath, 'only the socket is bound back');
+  const bind = bwrapArgs.lastIndexOf('--ro-bind');
+  assert.ok(bind >= 0 && bwrapArgs[bind + 1] === socketPath && bwrapArgs[bind + 2] === '/tmp/herdr-core/default.sock', 'only the socket is exposed at private /tmp');
+  assert.ok(bwrapArgs.includes('--dir') && bwrapArgs[bwrapArgs.indexOf('--dir') + 1] === '/tmp/herdr-core');
   assert.deepEqual(bwrapArgs.slice(bwrapArgs.indexOf('--chdir'), bwrapArgs.indexOf('--chdir') + 2), ['--chdir', '/']);
   assert.deepEqual(bwrapArgs.slice(bwrapArgs.indexOf('--') + 1), ['hc', 'read', 't1', '--lines', '100', '--json']);
   assert.equal((await readJson('env.json')).TMPDIR, '/tmp');
+  assert.equal((await readJson('env.json')).HC_SOCKET, '/tmp/herdr-core/default.sock');
+  assert.equal((await readJson('env.json')).XDG_RUNTIME_DIR, '/tmp');
 
   // 5. No socket: refuse without running hc (hc would auto-start a second core).
   await fs.rm(record('argv.json'), { force: true });
@@ -107,6 +110,10 @@ try {
   await fs.writeFile(notASocket, '');
   const plain = await createHerdrHandlers({ env: envFor({ HC_SOCKET: notASocket }), workload: workload() }).terminals({});
   assert.equal(plain.error?.kind, 'core_unreachable', 'a regular file is not a herdr-core socket');
+  const link = path.join(tmp, 'linked.sock');
+  await fs.symlink(socketPath, link);
+  const linked = await createHerdrHandlers({ env: envFor({ HC_SOCKET: link }), workload: workload() }).terminals({});
+  assert.equal(linked.error?.kind, 'core_unreachable', 'a symlink cannot substitute for the checked socket');
 
   // 6. Invalid HC_SESSION / HC_SOCKET are typed config errors.
   assert.equal((await createHerdrHandlers({ env: envFor({ HC_SESSION: '../x' }), workload: workload() }).terminals({})).error.kind, 'invalid_config');
