@@ -127,7 +127,8 @@ export function verifyDpopProof(input: VerifyDpopProofInput): DpopVerificationRe
     return { ok: false, error: "invalid_dpop_proof", reason: "invalid_dpop_structure" };
   }
 
-  if (header.typ !== "dpop+jwt") {
+  // RFC 9449 section 4.2: the typ value is case-insensitive.
+  if (typeof header.typ !== "string" || header.typ.toLowerCase() !== "dpop+jwt") {
     return { ok: false, error: "invalid_dpop_proof", reason: "invalid_dpop_typ" };
   }
   if (typeof header.alg !== "string" || !ALLOWED_DPOP_ALGS.has(header.alg)) {

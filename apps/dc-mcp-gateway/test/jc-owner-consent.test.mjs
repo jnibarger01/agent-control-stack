@@ -113,6 +113,7 @@ async function startOp() {
       switch (op.mode) {
         case 'bad_sig': signer = evil.privateKey; break;
         case 'wrong_aud': payload.aud = 'someone-else'; break;
+        case 'wrong_azp': payload.azp = 'someone-else'; break;
         case 'wrong_iss': payload.iss = 'https://evil.test'; break;
         case 'expired': payload = { ...payload, exp: t - 3600, iat: t - 3700, auth_time: t - 3700 }; break;
         case 'wrong_nonce': payload.nonce = 'not-the-nonce'; break;
@@ -331,7 +332,7 @@ test('only the allow-listed account can approve: a second account is refused and
   } finally { gw.close(); op.close(); gw.cleanup(); }
 });
 
-for (const mode of ['bad_sig', 'wrong_aud', 'wrong_iss', 'expired', 'wrong_nonce', 'stale', 'alg_none', 'hs256']) {
+for (const mode of ['bad_sig', 'wrong_aud', 'wrong_azp', 'wrong_iss', 'expired', 'wrong_nonce', 'stale', 'alg_none', 'hs256']) {
   test(`ID token validation fails closed: ${mode}`, async () => {
     const op = await startOp(); const gw = await bootGateway({ env: oidcEnv(op) }); const kp = genKeypair();
     try {

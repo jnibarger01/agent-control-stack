@@ -198,7 +198,8 @@ export function createOwnerConsent({ config, publicOrigin, signingKey, fetchImpl
     if (payload.iss !== config.issuer) fail('iss');
     const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
     if (!aud.includes(config.clientId)) fail('aud');
-    if (aud.length > 1 && payload.azp !== config.clientId) fail('azp');
+    // OIDC Core 3.1.3.7: azp is required with several audiences, and must name this client whenever present.
+    if ((aud.length > 1 || payload.azp !== undefined) && payload.azp !== config.clientId) fail('azp');
     if (typeof payload.exp !== 'number' || payload.exp + CLOCK_SKEW_S < t) fail('exp');
     if (typeof payload.iat !== 'number' || payload.iat - CLOCK_SKEW_S > t) fail('iat');
     const authTime = typeof payload.auth_time === 'number' ? payload.auth_time : payload.iat;

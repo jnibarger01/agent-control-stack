@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteWorkItemStore } from "@agent-control-stack/work-items";
 import { afterEach, describe, expect, it } from "vitest";
+import { verifyDpopProof } from "./device-dpop.js";
 import { buildGateway, type GatewayAuthOptions } from "./server.js";
 
 const testAuth = { token: "operator-token-0123456789abcdef", actor: "user", actorId: "operator-1" } as const;
@@ -90,6 +91,19 @@ function seedActor(dbPath: string): void {
 function form(fields: Record<string, string>) {
   return new URLSearchParams(fields).toString();
 }
+
+describe("DPoP proof header typ", () => {
+  const htu = "https://acs.example.test/oauth/token";
+  it("accepts dpop+jwt in any letter case (RFC 9449 section 4.2)", () => {
+    for (const typ of ["dpop+jwt", "DPoP+JWT", "DPOP+JWT"]) {
+      expect(verifyDpopProof({ proof: signDpopProof({ typ, htm: "POST", htu }), method: "POST", expectedHtu: htu }).ok).toBe(true);
+    }
+  });
+  it("still refuses any other typ", () => {
+    const result = verifyDpopProof({ proof: signDpopProof({ typ: "JWT", htm: "POST", htu }), method: "POST", expectedHtu: htu });
+    expect(result).toMatchObject({ ok: false, reason: "invalid_dpop_typ" });
+  });
+});
 
 describe("device authorization HTTP surface", () => {
   let dir: string | undefined;
