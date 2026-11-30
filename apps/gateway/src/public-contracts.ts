@@ -390,6 +390,19 @@ export const gatewayMcpInputSchemas = {
   cancel_work_item: reasonSchema,
   explain_policy: explainPolicyInputSchema,
   "policy.evaluate": createWorkItemSchema.extend({ dry_run: z.literal(true) }).strict(),
+  "trace.query": z
+    .object({
+      workItemId: z.string().min(1).optional(),
+      agentId: z.string().min(1).optional(),
+      name: z.string().min(1).optional(),
+      afterSequence: z.number().int().min(0).optional(),
+      beforeSequence: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(500).optional()
+    })
+    .strict(),
+  "work_item.get_with_history": z
+    .object({ id: z.string().min(1), eventLimit: z.number().int().min(0).max(500).optional() })
+    .strict(),
   open_acs_dashboard: z.object({}),
   get_execution_detail: idSchema,
   "portfolio.get_summary": z.object({}).strict(),
@@ -413,6 +426,8 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
     case "list_work_items":
     case "explain_policy":
     case "policy.evaluate":
+    case "trace.query":
+    case "work_item.get_with_history":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -438,6 +453,8 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
     case "list_work_items":
     case "explain_policy":
     case "policy.evaluate":
+    case "trace.query":
+    case "work_item.get_with_history":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -487,6 +504,10 @@ export function mcpToolDescription(name: McpToolName): string {
       return "Read-only policy explain for a candidate action: decision, matched rule ids, and action hash. Does not execute or record.";
     case "policy.evaluate":
       return "Dry-run policy and contract admission for a proposed work item. Returns reason codes without persisting state or creating approval.";
+    case "trace.query":
+      return "Query the hash-chained audit event log. Filter by work item, actor, event name, or sequence range. Read-only; no events are created.";
+    case "work_item.get_with_history":
+      return "Read one work item by id together with its audit event history (transitions, policy decisions, approvals). Read-only.";
     case "portfolio.get_summary":
       return "Read the Visualizer GitHub portfolio summary. This never mutates GitHub.";
     case "portfolio.list_repositories":

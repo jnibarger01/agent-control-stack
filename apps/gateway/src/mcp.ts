@@ -648,6 +648,8 @@ function isMutatingTool(name: McpToolName): boolean {
     "list_work_items",
     "explain_policy",
     "policy.evaluate",
+    "trace.query",
+    "work_item.get_with_history",
     "open_acs_dashboard",
     "get_execution_detail"
   ].includes(name);

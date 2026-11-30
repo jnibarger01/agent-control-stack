@@ -13,6 +13,10 @@ import {
   rejectRequestSchema,
   type ClaimedWorkItem,
   type PrivilegedTransitionOptions,
+  type ReadEventsOptions,
+  type StoredAuditEvent,
+  DEFAULT_EVENT_LIMIT,
+  MAX_EVENT_LIMIT,
   type WorkItem,
   type WorkItemStore
 } from "@agent-control-stack/work-items";
@@ -33,7 +37,9 @@ export const workItemToolNames = [
   "reject_work_item",
   "cancel_work_item",
   "explain_policy",
-  "policy.evaluate"
+  "policy.evaluate",
+  "trace.query",
+  "work_item.get_with_history"
 ] as const;
 
 // Note: claim_next_approved_work_item and claim_approved_work_item_by_id are
@@ -43,6 +49,19 @@ export const workItemToolNames = [
 
 const idInputSchema = z.object({ id: z.string().min(1) });
 const policyEvaluateInputSchema = createWorkItemSchema.extend({ dry_run: z.literal(true) }).strict();
+const traceQueryInputSchema = z
+  .object({
+    workItemId: z.string().min(1).optional(),
+    agentId: z.string().min(1).optional(),
+    name: z.string().min(1).optional(),
+    afterSequence: z.number().int().min(0).optional(),
+    beforeSequence: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).max(MAX_EVENT_LIMIT).optional()
+  })
+  .strict();
+const getWithHistoryInputSchema = z
+  .object({ id: z.string().min(1), eventLimit: z.number().int().min(0).max(MAX_EVENT_LIMIT).optional() })
+  .strict();
 const unblockInputSchema = idInputSchema.extend({ actor: z.string().min(1) });
 const claimInputSchema = z.object({
   workerId: z.string().min(1),
@@ -640,6 +659,28 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
     "policy.evaluate"(input: unknown) {
       const { dry_run: _dryRun, ...candidate } = policyEvaluateInputSchema.parse(input);
       return previewWorkItemPolicy(policy, candidate);
+    },
+    "trace.query"(input: unknown): StoredAuditEvent[] {
+      const parsed = traceQueryInputSchema.parse(input);
+      const options: ReadEventsOptions = {
+        limit: parsed.limit ?? DEFAULT_EVENT_LIMIT,
+        ...(parsed.workItemId ? { workItemId: parsed.workItemId } : {}),
+        ...(parsed.agentId ? { agentId: parsed.agentId } : {}),
+        ...(parsed.name ? { name: parsed.name } : {}),
+        ...(parsed.afterSequence !== undefined ? { afterSequence: parsed.afterSequence } : {}),
+        ...(parsed.beforeSequence !== undefined ? { beforeSequence: parsed.beforeSequence } : {})
+      };
+      return store.readEvents(options);
+    },
+    "work_item.get_with_history"(input: unknown): { workItem: WorkItem; events: StoredAuditEvent[] } | undefined {
+      const parsed = getWithHistoryInputSchema.parse(input);
+      const workItem = store.get(parsed.id);
+      if (!workItem) return undefined;
+      const events = store.readEvents({
+        workItemId: parsed.id,
+        limit: parsed.eventLimit ?? DEFAULT_EVENT_LIMIT
+      });
+      return { workItem, events };
     },
     approve_work_item(input: unknown): { decision: PolicyDecision; workItem: WorkItem; approvals: ApprovalGrant[] } {
       return gateApproval(store, policy, input);
