@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SqliteWorkItemStore } from "@agent-control-stack/work-items";
 import { ControlStackError } from "@agent-control-stack/shared";
 import { createPolicyEngine, createWorkItemTools } from "./index.js";
-import { executionActionHash } from "@agent-control-stack/shared";
+import { executionActionHash } from "@agent-control-stack/work-items";
 
 const dirs: string[] = [];
 afterEach(() => {
