@@ -333,7 +333,7 @@ export async function withAuthLock<T>(
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code !== 'EEXIST') {
-        throw new Error(`Failed to acquire auth lock: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+        throw Object.assign(new Error(`Failed to acquire auth lock: ${err instanceof Error ? err.message : String(err)}`), { cause: err });
       }
       const inspection = inspectStaleLock(lockPath, attemptNow, checkAlive);
       if (inspection.stale) {
@@ -342,7 +342,7 @@ export async function withAuthLock<T>(
         }
       }
       if (Date.now() >= deadline) {
-        throw new Error(`Timed out after ${timeoutMs}ms waiting for auth lock`, { cause: err });
+        throw Object.assign(new Error(`Timed out after ${timeoutMs}ms waiting for auth lock`), { cause: err });
       }
       await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
