@@ -355,7 +355,9 @@ export const mcpToolNames = [
   advisorToolName,
   ...dashboardToolNames,
   ...portfolioToolNames,
-  directAgentToolName
+  directAgentToolName,
+  "kill_switch.engage" as const,
+  "kill_switch.release" as const
 ] as const;
 export type McpToolName = (typeof mcpToolNames)[number];
 export const remoteMcpToolNames = [
@@ -408,6 +410,12 @@ export const gatewayMcpInputSchemas = {
   "envelope.validate": createWorkItemSchema,
   "envelope.diff": z.object({ id: z.string().min(1), expectedHash: z.string().min(1) }).strict(),
   "audit.export": z.object({ verify: z.boolean().optional() }).strict(),
+  "redaction.scan": z
+    .object({ text: z.string().max(100_000), context: z.record(z.string(), z.unknown()).optional() })
+    .strict(),
+  "receipt.verify": z.object({}).strict(),
+  "kill_switch.engage": z.object({ reason: z.string().min(1) }).strict(),
+  "kill_switch.release": z.object({ reason: z.string().min(1) }).strict(),
   open_acs_dashboard: z.object({}),
   get_execution_detail: idSchema,
   "portfolio.get_summary": z.object({}).strict(),
@@ -438,6 +446,8 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
     case "envelope.validate":
     case "envelope.diff":
     case "audit.export":
+    case "redaction.scan":
+    case "receipt.verify":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -452,6 +462,9 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
     case "unblock_work_item":
     case "reject_work_item":
     case "cancel_work_item":
+      return ["acs:work:approve"];
+    case "kill_switch.engage":
+    case "kill_switch.release":
       return ["acs:work:approve"];
   }
 }
@@ -470,6 +483,8 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
     case "envelope.validate":
     case "envelope.diff":
     case "audit.export":
+    case "redaction.scan":
+    case "receipt.verify":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -480,6 +495,9 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
     case "portfolio.list_pending_work":
     case "portfolio.list_recent_progress":
       return { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+    case "kill_switch.engage":
+    case "kill_switch.release":
+      return { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
     case "cancel_work_item":
     case "reject_work_item":
       return { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
@@ -533,6 +551,14 @@ export function mcpToolDescription(name: McpToolName): string {
       return "Compare a work item's current action hash against an expected hash. Reports whether the envelope changed after review and which fields differ. Read-only.";
     case "audit.export":
       return "Export the hash-chained audit log as self-verifying JSONL. Optionally verify chain integrity before export. Read-only.";
+    case "redaction.scan":
+      return "Scan text for secrets and PII. Returns redacted output and a count of sensitive values found. Read-only.";
+    case "receipt.verify":
+      return "Verify the hash-chained audit log integrity. Returns verification status and any detected anomalies. Read-only.";
+    case "kill_switch.engage":
+      return "Engage the emergency kill switch: halts all dispatch and gateway traffic immediately. Unconditional, fail-closed. Requires approval scope.";
+    case "kill_switch.release":
+      return "Release the kill switch: resumes normal dispatch and gateway operation. Requires approval scope.";
     case "portfolio.get_summary":
       return "Read the Visualizer GitHub portfolio summary. This never mutates GitHub.";
     case "portfolio.list_repositories":

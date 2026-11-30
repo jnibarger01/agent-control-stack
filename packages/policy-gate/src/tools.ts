@@ -2,7 +2,9 @@ import {
   ControlStackError,
   stableHash,
   type AuditChainVerification,
-  formatAuditChainJsonl
+  formatAuditChainJsonl,
+  redactValue,
+  collectSensitiveValues
 } from "@agent-control-stack/shared";
 import {
   type ApprovalGrant,
@@ -50,7 +52,9 @@ export const workItemToolNames = [
   "heartbeat.status",
   "envelope.validate",
   "envelope.diff",
-  "audit.export"
+  "audit.export",
+  "redaction.scan",
+  "receipt.verify"
 ] as const;
 
 // Note: claim_next_approved_work_item and claim_approved_work_item_by_id are
@@ -78,6 +82,10 @@ const heartbeatStatusInputSchema = z.object({}).strict();
 const _envelopeValidateInputSchema = createWorkItemSchema;
 const envelopeDiffInputSchema = z.object({ id: z.string().min(1), expectedHash: z.string().min(1) }).strict();
 const auditExportInputSchema = z.object({ verify: z.boolean().optional() }).strict();
+const redactionScanInputSchema = z
+  .object({ text: z.string().max(100_000), context: z.record(z.string(), z.unknown()).optional() })
+  .strict();
+const receiptVerifyInputSchema = z.object({}).strict();
 const unblockInputSchema = idInputSchema.extend({ actor: z.string().min(1) });
 const claimInputSchema = z.object({
   workerId: z.string().min(1),
@@ -797,6 +805,28 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
         result.verification = store.verifyAuditChain();
       }
       return result;
+    },
+    "redaction.scan"(input: unknown): {
+      clean: boolean;
+      redacted: string;
+      sensitiveCount: number;
+      sensitiveKeys: string[];
+    } {
+      const parsed = redactionScanInputSchema.parse(input);
+      const contextSecrets = parsed.context ? collectSensitiveValues(parsed.context) : [];
+      const redacted = redactValue(parsed.text, contextSecrets);
+      const sensitiveKeys = collectSensitiveValues(parsed.text);
+      const allSecrets = [...new Set([...contextSecrets, ...sensitiveKeys])];
+      return {
+        clean: allSecrets.length === 0,
+        redacted: typeof redacted === "string" ? redacted : JSON.stringify(redacted),
+        sensitiveCount: allSecrets.length,
+        sensitiveKeys: sensitiveKeys.length > 0 ? ["(detected in text)"] : []
+      };
+    },
+    "receipt.verify"(_input: unknown): AuditChainVerification {
+      receiptVerifyInputSchema.parse(_input);
+      return store.verifyAuditChain();
     },
     approve_work_item(input: unknown): { decision: PolicyDecision; workItem: WorkItem; approvals: ApprovalGrant[] } {
       return gateApproval(store, policy, input);

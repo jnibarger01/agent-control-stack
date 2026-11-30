@@ -1310,6 +1310,60 @@
         "destructiveHint": false,
         "openWorldHint": true
       }
+    },
+    {
+      "name": "kill_switch.engage",
+      "exposure": "development_only",
+      "description": "Engage the emergency kill switch: halts all dispatch and gateway traffic immediately. Unconditional, fail-closed. Requires approval scope.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:approve"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "kill_switch.release",
+      "exposure": "development_only",
+      "description": "Release the kill switch: resumes normal dispatch and gateway operation. Requires approval scope.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:approve"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
     }
   ]
 }

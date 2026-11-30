@@ -403,7 +403,8 @@ async function handleToolsCall(input: {
       args: parsed.data.arguments ?? {},
       auth: authorization.auth,
       actor,
-      advisor: input.advisor
+      advisor: input.advisor,
+      shutdownController: input.shutdownController
     });
     // Shadow-mode Jev advisory (log-only, fire-and-forget). Fired ONLY after
     // the policy-gated create_work_item call succeeds. State is redacted and
@@ -527,6 +528,7 @@ async function callMcpTool(input: {
   auth: McpAuthenticatedRequest;
   actor: string;
   advisor?: AdvisorConsultPort;
+  shutdownController?: ShutdownController;
 }): Promise<unknown> {
   if (input.name === "consult_advisor") {
     if (!input.advisor) {
@@ -558,6 +560,16 @@ async function callMcpTool(input: {
   }
   if (isPortfolioTool(input.name)) {
     return callPortfolioTool(input.portfolioClient, input.name, input.args);
+  }
+  if (input.name === "kill_switch.engage") {
+    const { reason: _reason } = z.object({ reason: z.string().min(1) }).parse(input.args);
+    input.shutdownController?.beginShutdown();
+    return { ok: true, message: "Kill switch engaged. All dispatch and gateway traffic halted." };
+  }
+  if (input.name === "kill_switch.release") {
+    const { reason: _reason } = z.object({ reason: z.string().min(1) }).parse(input.args);
+    input.shutdownController?.reset();
+    return { ok: true, message: "Kill switch released. Normal operation resumed." };
   }
 
   return callGatewayTool(input.tools, input.name, input.args, input.auth, input.actor);

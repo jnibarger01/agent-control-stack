@@ -105,7 +105,9 @@ const frozenRequiredToolNames = [
       name !== "heartbeat.status" &&
       name !== "envelope.validate" &&
       name !== "envelope.diff" &&
-      name !== "audit.export"
+      name !== "audit.export" &&
+      name !== "redaction.scan" &&
+      name !== "receipt.verify"
   ),
   ...portfolioToolNames
 ] as const;
