@@ -19,7 +19,9 @@ paths = [
   '''(^|/)apps/dc-relay/test/test-control-plane-pairing\.js$''',
   '''(^|/)vendor/desktop-commander/test/test-execution-tools\.js$''',
   # Black-box recorder: synthetic shapes (SYNTH*) used only to assert redaction.
-  '''(^|/)packages/black-box-recorder/src/redact-leaks\.test\.ts$'''
+  '''(^|/)packages/black-box-recorder/src/redact-leaks\.test\.ts$''',
+  # New policy-gate test with synthetic secret strings for redaction.scan test.
+  '''(^|/)packages/policy-gate/src/tools-new\.test\.ts$'''
 ]
 regexes = [
   '''(?i)authorization:\s*bearer\s+(?:change-me-local-dev|local-dev-token)''',
