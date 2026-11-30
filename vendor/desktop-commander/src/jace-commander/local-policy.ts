@@ -105,11 +105,16 @@ export function builtinDefaultPolicy(): JcEffectivePolicy {
   };
 }
 
-/** `acs` is optional; a provider whose tools are routed to ACS authorizers needs ACS (required); the rest are off. */
+/**
+ * `acs` is optional; a provider whose tools an operator routed to ACS authorizers needs ACS (required); the rest are off.
+ * Capability-only tools (Herdr) are routed to ACS by contract, not by the operator, and their capabilities verify
+ * offline, so they never make their provider depend on a reachable ACS.
+ */
 export function defaultAcsModes(table: JcAuthorizerTable | undefined): Readonly<Record<JcProviderId, JcAcsMode>> {
   const routed = new Set<JcProviderId>();
   if (table) {
     for (const route of createAuthorizerResolver('local', table).routes()) {
+      if (jcRequiresAcsCapability(route.tool)) continue;
       if (route.authorizer === 'acs-capability' || route.authorizer === 'admin-delegated') routed.add(route.provider);
     }
   }

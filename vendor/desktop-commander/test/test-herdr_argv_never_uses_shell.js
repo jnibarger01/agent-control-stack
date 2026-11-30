@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createHerdrHandlers } from '../dist/jace-commander/herdr.js';
@@ -11,10 +12,20 @@ const script = path.join(bin, 'hc');
 async function fake(body, exit = 0, delay = 0, useStderr = false) {
   const stream = useStderr ? 'process.stderr' : 'process.stdout';
   const bodyJson = body;
-  await fs.writeFile(script, `#!${process.execPath}\nconst fs=require('fs'); const out=process.argv[2]==='--version'?'hc 1.2.3':${JSON.stringify(bodyJson)}; fs.writeFileSync(${JSON.stringify(path.join(tmp,'argv.json'))}, JSON.stringify(process.argv.slice(2))); fs.writeFileSync(${JSON.stringify(path.join(tmp,'env.json'))}, JSON.stringify({keys:Object.keys(process.env).sort(),hasSecret:Boolean(process.env.HC_SECRET_TOKEN)})); fs.writeFileSync(${JSON.stringify(path.join(tmp,'pid.json'))}, String(process.pid)); setTimeout(()=>{${stream}.end(out,()=>process.exit(${exit}));},${delay});\n`);
+  await fs.writeFile(script, `#!${process.execPath}\nconst fs=require('fs'); const out=process.argv[2]==='--version'?'hc 1.2.3':${JSON.stringify(bodyJson)}; fs.writeFileSync(${JSON.stringify(path.join(tmp,'argv.json'))}, JSON.stringify(process.argv.slice(2))); fs.writeFileSync(${JSON.stringify(path.join(tmp,'env.json'))}, JSON.stringify({keys:Object.keys(process.env).sort(),hasSecret:Boolean(process.env.HC_SECRET_TOKEN),socket:process.env.HC_SOCKET})); fs.writeFileSync(${JSON.stringify(path.join(tmp,'pid.json'))}, String(process.pid)); setTimeout(()=>{${stream}.end(out,()=>process.exit(${exit}));},${delay});\n`);
   await fs.chmod(script, 0o700);
 }
-const handlers = createHerdrHandlers({ env: { PATH: bin, HOME: tmp, XDG_CONFIG_HOME: tmp, HC_TEST_OK: 'yes', HC_SECRET_TOKEN: 'never-return-this' }, timeoutMs: 15000 });
+// A listening herdr-core socket where herdr-core itself would put it: JC never runs hc against a missing core.
+const runDir = path.join(tmp, 'run');
+const socketPath = path.join(runDir, 'herdr-core', 'default.sock');
+await fs.mkdir(path.dirname(socketPath), { recursive: true });
+const core = net.createServer();
+await new Promise((resolve) => core.listen(socketPath, resolve));
+const envFor = (extra = {}) => ({ PATH: bin, XDG_RUNTIME_DIR: runDir, ...extra });
+const handlers = createHerdrHandlers({
+  env: envFor({ HOME: tmp, XDG_CONFIG_HOME: tmp, HC_TEST_OK: 'yes', HC_AUTH: 'nope', HC_CREDENTIALS: 'nope', HC_TERMINAL_ID: 't9', HC_SECRET_TOKEN: 'never-return-this' }),
+  timeoutMs: 15000
+});
 try {
   await fake('{"terminals":[{"id":"t1"}]}');
   const happy = await handlers.terminals({});
@@ -22,13 +33,15 @@ try {
   assert.deepEqual(happy.result, { terminals: [{ id: 't1' }] });
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['ls','--json']);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'env.json'),'utf8')), {
-    keys: ['HC_TEST_OK', 'HOME', 'PATH', 'XDG_CONFIG_HOME'], hasSecret: false
+    // An explicit allowlist: every other HC_* name (HC_AUTH, HC_CREDENTIALS, ...) is dropped,
+    // and the socket JC checked is the one hc is told to use.
+    keys: ['HC_SESSION', 'HC_SOCKET', 'HOME', 'PATH', 'XDG_CONFIG_HOME'], hasSecret: false, socket: socketPath
   });
   const all = await handlers.terminals({ all: true });
   assert.equal(all.ok, true);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['ls','--all','--json']);
 
-  const missing = await createHerdrHandlers({ env: { PATH: '' } }).terminals({});
+  const missing = await createHerdrHandlers({ env: envFor({ PATH: '' }) }).terminals({});
   assert.equal(missing.ok, false);
   assert.equal(missing.error.kind, 'hc_missing');
 
@@ -70,7 +83,7 @@ try {
   assert.equal(textRead.result, 'not-json-output');
 
   await fake('', 0, 1000);
-  const timed = await createHerdrHandlers({ env: { PATH: bin }, timeoutMs: 40 }).terminals({});
+  const timed = await createHerdrHandlers({ env: envFor(), timeoutMs: 40 }).terminals({});
   assert.equal(timed.ok, false);
   assert.equal(timed.error.kind, 'timeout');
   const timedPid = Number(await fs.readFile(path.join(tmp,'pid.json'),'utf8'));
@@ -83,7 +96,7 @@ try {
   assert.ok(Buffer.byteLength(JSON.stringify(large.result)) <= 256 * 1024 + 100);
 
   let spawned = false;
-  const injected = createHerdrHandlers({ env: { PATH: bin }, onSpawn: () => { spawned = true; } });
+  const injected = createHerdrHandlers({ env: envFor(), onSpawn: () => { spawned = true; } });
   const rejected = await injected.read({ terminal: 't1; rm -rf /' });
   assert.equal(rejected.ok, false);
   assert.equal(spawned, false);
@@ -109,7 +122,7 @@ try {
   assert.equal(badModel.error.kind, 'invalid_argument');
 
   let orchestrationSpawned = false;
-  const guarded = createHerdrHandlers({ env: { PATH: bin }, onSpawn: () => { orchestrationSpawned = true; } });
+  const guarded = createHerdrHandlers({ env: envFor(), onSpawn: () => { orchestrationSpawned = true; } });
   const badOrchestrate = await guarded.orchestrate({ task: 'review', parent: 't1', noParent: true });
   assert.equal(badOrchestrate.ok, false);
   assert.equal(badOrchestrate.error.kind, 'invalid_argument');
@@ -121,7 +134,39 @@ try {
   assert.equal(status.reachable, true);
   assert.equal(status.version, 'hc 1.2.3');
   assert.equal(status.terminalCount, 0);
-  console.log('herdr_argv_never_uses_shell: 16 checks passed');
+
+  // A waiting prompt with no timeout gets the documented default, passed to hc explicitly.
+  await fake('{"sent":true}');
+  const defaultWait = await handlers.prompt({ terminal: 't1', text: 'go', wait: true });
+  assert.equal(defaultWait.ok, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['send','t1','go','--json','--wait','--timeout','120']);
+
+  // The outer kill follows the requested wait, not the short default for other calls.
+  await fake('{"sent":true}', 0, 600);
+  const shortDefault = createHerdrHandlers({ env: envFor(), timeoutMs: 200 });
+  const longTurn = await shortDefault.prompt({ terminal: 't1', text: 'go', wait: true, timeoutMs: 1000 });
+  assert.equal(longTurn.ok, true, 'a waiting prompt must not be killed before its own timeout');
+  const notWaiting = await shortDefault.terminals({});
+  assert.equal(notWaiting.ok, false);
+  assert.equal(notWaiting.error.kind, 'timeout');
+
+  // No socket: refuse without starting hc (hc would auto-start a second core).
+  let coreSpawned = false;
+  const noCore = createHerdrHandlers({ env: envFor({ XDG_RUNTIME_DIR: path.join(tmp, 'empty') }), onSpawn: () => { coreSpawned = true; } });
+  const unreachableCore = await noCore.terminals({});
+  assert.equal(unreachableCore.ok, false);
+  assert.equal(unreachableCore.error.kind, 'core_unreachable');
+  assert.equal(coreSpawned, false);
+
+  // HC_SESSION must be folder-safe; HC_SOCKET must be absolute.
+  const badSession = await createHerdrHandlers({ env: envFor({ HC_SESSION: '../x' }) }).terminals({});
+  assert.equal(badSession.ok, false);
+  assert.equal(badSession.error.kind, 'invalid_config');
+  const badSocket = await createHerdrHandlers({ env: envFor({ HC_SOCKET: 'relative.sock' }) }).terminals({});
+  assert.equal(badSocket.ok, false);
+  assert.equal(badSocket.error.kind, 'invalid_config');
+  console.log('herdr_argv_never_uses_shell: 22 checks passed');
 } finally {
+  await new Promise((resolve) => core.close(resolve));
   await fs.rm(tmp, { recursive: true, force: true });
 }

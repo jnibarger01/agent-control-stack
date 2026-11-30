@@ -1,51 +1,104 @@
+/**
+ * Herdr Core operations for the vendored Jace Commander runtime.
+ *
+ * Arguments are checked with the canonical validator generated from
+ * packages/jc-tool-manifest (herdr-arguments.generated.ts); hc is never run
+ * through a shell; it inherits an explicit environment allowlist; and all
+ * failures are typed.
+ *
+ * Isolation: this runtime has no workload sandbox module (its process tools
+ * spawn directly too), so hc runs unsandboxed here. Its protections are the
+ * environment allowlist and the rule below, not namespace isolation. The
+ * independent runtime (apps/jace-commander) runs hc inside bubblewrap.
+ *
+ * JC never starts herdr-core. Before any call that needs the core, the
+ * resolved socket must already exist; otherwise the call fails with
+ * core_unreachable instead of letting hc auto-start a second core.
+ */
 import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
-import { z } from 'zod';
+import fs from 'node:fs';
+import path from 'node:path';
+import { JC_HERDR_AGENTS, validateJcHerdrArguments } from './herdr-arguments.generated.js';
+
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
-const terminalAddress = z.string().regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/u);
-const statusArgs = z.strictObject({});
-const terminalsArgs = z.strictObject({ all: z.boolean().optional() });
-const readArgs = z.strictObject({ terminal: terminalAddress, lines: z.number().int().min(0).max(2000).optional() });
-const herdrText = z.string().min(1).max(8000).refine((value) => !value.includes('\0'), 'text must not contain NUL');
-const promptArgs = z.strictObject({
-  terminal: terminalAddress,
-  text: herdrText,
-  // No defaults: apply them in the handler after validation, never to signed arguments.
-  wait: z.boolean().optional(),
-  timeoutMs: z.number().int().min(1000).max(600_000).optional()
-});
-const AGENTS = new Set(['claude', 'codex', 'gemini', 'opencode', 'hermes', 'pi']);
-const orchestrateArgs = z.strictObject({
-  task: herdrText,
-  agent: z.enum(['claude', 'codex', 'gemini', 'opencode', 'hermes', 'pi']).optional(),
-  model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$/u).optional(),
-  name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/u).optional(),
-  cwd: z.string().min(1).max(4096).refine((value) => value.startsWith('/') && !value.includes('\0'), 'must be an absolute path').optional(),
-  parent: terminalAddress.optional(),
-  noParent: z.boolean().optional(),
-  outliveParent: z.boolean().optional()
-}).refine((args) => !(args.parent !== undefined && args.noParent === true), 'parent and noParent are mutually exclusive');
+/** Applied after validation when a prompt waits and the caller gave no timeout. */
+export const HERDR_DEFAULT_PROMPT_WAIT_MS = 120_000;
+/** Extra time the outer kill allows beyond hc's own --timeout for a waiting prompt. */
+export const HERDR_WAIT_GRACE_MS = 15_000;
+const SESSION = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u;
+const MAX_PATH = 4096;
+/** The only names hc inherits. HC_SESSION is validated and HC_SOCKET is always set by JC. */
+const FORWARDED_ENV = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME'] as const;
+const AGENTS: ReadonlySet<string> = new Set<string>(JC_HERDR_AGENTS);
 
-type HerdrErrorKind = 'invalid_argument' | 'hc_missing' | 'core_unreachable' | 'not_found' | 'needs_target' | 'timeout' | 'hc_failed' | 'invalid_output';
+type HerdrErrorKind = 'invalid_argument' | 'invalid_config' | 'hc_missing' | 'core_unreachable' | 'not_found' | 'needs_target' | 'timeout' | 'hc_failed' | 'invalid_output';
 type HerdrResult = { ok: true; result?: unknown; reachable?: boolean; version?: string; terminalCount?: number | null; truncated?: boolean } | { ok: false; error: { kind: HerdrErrorKind; message: string } };
 
 export interface HerdrHandlerOptions {
   env?: NodeJS.ProcessEnv;
+  /** Outer kill timeout for calls that do not wait on an agent turn. */
   timeoutMs?: number;
   onSpawn?: (file: string, argv: readonly string[]) => void;
   spawn?: typeof nodeSpawn;
+  /** Overridable for tests; defaults to process.getuid(). */
+  uid?: number;
 }
 
-function safeEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function absolutePath(value: string | undefined): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_PATH || value.includes('\0') || !path.isAbsolute(value)) {
+    return undefined;
+  }
+  return path.resolve(value);
+}
+
+export type HerdrSocketResolution =
+  | { ok: true; socket: string; session: string }
+  | { ok: false; message: string };
+
+/**
+ * Mirrors herdr-core's own socket lookup (HC_SOCKET, then the runtime dir,
+ * then the state dir). herdr-core's config.toml `socket` key is not read
+ * here; operators who move the socket set HC_SOCKET for JC instead.
+ */
+export function resolveHerdrSocket(env: NodeJS.ProcessEnv, uid: number | undefined, exists: (target: string) => boolean = fs.existsSync): HerdrSocketResolution {
+  const session = env.HC_SESSION ?? 'default';
+  if (!SESSION.test(session)) return { ok: false, message: 'HC_SESSION must be a folder-safe name' };
+  if (env.HC_SOCKET !== undefined) {
+    const socket = absolutePath(env.HC_SOCKET);
+    return socket ? { ok: true, socket, session } : { ok: false, message: 'HC_SOCKET must be an absolute path' };
+  }
+  const runtimeDir = absolutePath(env.XDG_RUNTIME_DIR);
+  if (runtimeDir) return { ok: true, socket: path.join(runtimeDir, 'herdr-core', `${session}.sock`), session };
+  if (uid !== undefined && exists(`/run/user/${uid}`)) {
+    return { ok: true, socket: path.join(`/run/user/${uid}`, 'herdr-core', `${session}.sock`), session };
+  }
+  const home = absolutePath(env.HOME);
+  const stateHome = absolutePath(env.XDG_STATE_HOME) ?? (home ? path.join(home, '.local', 'state') : undefined);
+  if (!stateHome) return { ok: false, message: 'cannot locate the herdr-core socket (set HC_SOCKET)' };
+  return { ok: true, socket: path.join(stateHome, 'herdr-core', session, `${session}.sock`), session };
+}
+
+/** The explicit environment hc receives: an allowlist plus the resolved session and socket. */
+export function herdrEnv(source: NodeJS.ProcessEnv, socket: HerdrSocketResolution): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ['PATH', 'HOME', 'XDG_CONFIG_HOME']) {
+  for (const key of FORWARDED_ENV) {
     const value = source[key];
     if (typeof value === 'string') env[key] = value;
   }
-  for (const [key, value] of Object.entries(source)) {
-    if (key.startsWith('HC_') && !/(TOKEN|KEY|SECRET|PASSWORD)/iu.test(key) && typeof value === 'string') env[key] = value;
+  if (socket.ok) {
+    env.HC_SESSION = socket.session;
+    env.HC_SOCKET = socket.socket;
   }
   return env;
+}
+
+function isSocket(target: string): boolean {
+  try {
+    return fs.statSync(target).isSocket();
+  } catch {
+    return false;
+  }
 }
 
 function parseJson(text: string): unknown | undefined {
@@ -79,9 +132,16 @@ function normalizeFailure(code: number | null, signal: NodeJS.Signals | null, sp
 
 export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
   const sourceEnv = options.env ?? process.env;
-  const env = safeEnv(sourceEnv);
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const run = async (argv: string[]): Promise<{ output: string; truncated: boolean } | HerdrResult> => {
+  const uid = options.uid ?? (typeof process.getuid === 'function' ? process.getuid() : undefined);
+  const socket = resolveHerdrSocket(sourceEnv, uid);
+  const env = herdrEnv(sourceEnv, socket);
+  const defaultTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const run = async (argv: string[], runOptions: { needsCore?: boolean; timeoutMs?: number } = {}): Promise<{ output: string; truncated: boolean } | HerdrResult> => {
+    if (!socket.ok) return { ok: false, error: { kind: 'invalid_config', message: socket.message } };
+    if ((runOptions.needsCore ?? true) && !isSocket(socket.socket)) {
+      return { ok: false, error: { kind: 'core_unreachable', message: `no herdr-core socket for session ${socket.session}; start herdr-core first (JC never starts it)` } };
+    }
+    const timeoutMs = runOptions.timeoutMs ?? defaultTimeoutMs;
     options.onSpawn?.('hc', argv);
     return new Promise((resolve) => {
       const child = (options.spawn ?? nodeSpawn)('hc', argv, {
@@ -122,10 +182,12 @@ export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
       });
     });
   };
-  const invoke = async (args: unknown, schema: z.ZodType, build: (value: Record<string, unknown>) => string[], allowText = false): Promise<HerdrResult> => {
-    const checked = schema.safeParse(args);
-    if (!checked.success) return { ok: false, error: { kind: 'invalid_argument', message: 'invalid herdr tool arguments' } };
-    const result = await run(build(checked.data as Record<string, unknown>));
+  type Plan = { argv: string[]; timeoutMs?: number };
+  const invoke = async (name: string, args: unknown, plan: (value: Record<string, unknown>) => Plan, allowText = false): Promise<HerdrResult> => {
+    const checked = validateJcHerdrArguments(name, args);
+    if (!checked) return { ok: false, error: { kind: 'invalid_argument', message: 'invalid herdr tool arguments' } };
+    const planned = plan(checked);
+    const result = await run(planned.argv, { timeoutMs: planned.timeoutMs });
     if (!('output' in result)) return result;
     const parsed = parseJson(result.output);
     if (parsed === undefined && !result.truncated && !allowText) {
@@ -136,9 +198,9 @@ export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
   };
   return Object.freeze({
     status: async (args: unknown): Promise<HerdrResult> => {
-      const checked = statusArgs.safeParse(args);
-      if (!checked.success) return { ok: false, error: { kind: 'invalid_argument', message: 'invalid herdr tool arguments' } };
-      const versionResult = await run(['--version']);
+      if (!validateJcHerdrArguments('herdr_status', args)) return { ok: false, error: { kind: 'invalid_argument', message: 'invalid herdr tool arguments' } };
+      // --version never contacts the core, so it does not need the socket.
+      const versionResult = await run(['--version'], { needsCore: false });
       if (!('output' in versionResult)) return versionResult;
       if (versionResult.truncated || versionResult.output.trim().length === 0) {
         return { ok: false, error: { kind: 'invalid_output', message: 'hc returned an invalid version response' } };
@@ -154,31 +216,33 @@ export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
       if (!Array.isArray(terminalList)) return { ok: false, error: { kind: 'invalid_output', message: 'hc returned an unrecognized terminal list' } };
       return { ok: true, reachable: true, version, terminalCount: terminalList.length };
     },
-    terminals: (args: unknown): Promise<HerdrResult> => invoke(args, terminalsArgs, (value) => ['ls', ...(value.all === true ? ['--all'] : []), '--json']),
+    terminals: (args: unknown): Promise<HerdrResult> => invoke('herdr_terminals', args, (value) => ({ argv: ['ls', ...(value.all === true ? ['--all'] : []), '--json'] })),
     read: (args: unknown): Promise<HerdrResult> => invoke(
+      'herdr_read',
       args,
-      readArgs,
       // Apply the default only after argument validation; never mutate the
       // caller's (signed) argument object.
-      (value) => ['read', String(value.terminal), '--lines', String(value.lines ?? 100), '--json'],
+      (value) => ({ argv: ['read', String(value.terminal), '--lines', String(value.lines ?? 100), '--json'] }),
       true
     ),
     prompt: (args: unknown): Promise<HerdrResult> => invoke(
+      'herdr_prompt',
       args,
-      promptArgs,
       (value) => {
         const argv = ['send', String(value.terminal), String(value.text), '--json'];
-        if (value.wait === true) {
-          argv.push('--wait');
-          if (value.timeoutMs !== undefined) argv.push('--timeout', String(Math.ceil(Number(value.timeoutMs) / 1000)));
-        }
-        return argv;
+        if (value.wait !== true) return { argv };
+        // A waiting prompt always passes hc an explicit --timeout, and the outer
+        // kill allows that wait plus a grace period, so a long turn is never cut
+        // off early (which would invite a duplicate resend).
+        const waitMs = typeof value.timeoutMs === 'number' ? value.timeoutMs : HERDR_DEFAULT_PROMPT_WAIT_MS;
+        argv.push('--wait', '--timeout', String(Math.ceil(waitMs / 1000)));
+        return { argv, timeoutMs: Math.max(defaultTimeoutMs, waitMs + HERDR_WAIT_GRACE_MS) };
       },
       true
     ),
     orchestrate: (args: unknown): Promise<HerdrResult> => invoke(
+      'herdr_orchestrate',
       args,
-      orchestrateArgs,
       (value) => {
         // Apply the agent default only after validation, never to signed arguments.
         const agent = typeof value.agent === 'string' && AGENTS.has(value.agent) ? value.agent : 'claude';
@@ -190,7 +254,7 @@ export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
         if (value.outliveParent === true) argv.push('--outlive-parent');
         if (typeof value.model === 'string') argv.push('--model', value.model);
         argv.push(agent, String(value.task));
-        return argv;
+        return { argv };
       },
       true
     )

@@ -42,11 +42,20 @@ import {
   JC_CAPABILITY_VERSION,
   JC_SCOPES,
   jcMcpToolDescriptors,
+  JC_TOOL_ARGUMENT_SCHEMAS,
   jcPortableManifest,
   jcToolContracts
 } from "@agent-control-stack/jc-tool-manifest";
 import { applyControlPlaneMigrations } from "@agent-control-stack/shared";
-import { JC_GENERATED_MANIFEST_PATH, renderJcGeneratedManifest } from "../../scripts/jc-tool-manifest.ts";
+import {
+  JC_GENERATED_HERDR_ARGUMENTS_PATHS,
+  JC_GENERATED_MANIFEST_PATH,
+  JC_HERDR_ARGUMENTS_SOURCE_PATH,
+  renderJcGeneratedHerdrArguments,
+  renderJcGeneratedManifest
+} from "../../scripts/jc-tool-manifest.ts";
+import { validateJcHerdrArguments as appValidateHerdr } from "../../apps/jace-commander/src/herdr-arguments.generated.ts";
+import { validateJcHerdrArguments as vendorValidateHerdr } from "../../vendor/desktop-commander/src/jace-commander/herdr-arguments.generated.ts";
 import { JC_MANIFEST as VENDOR_JC_MANIFEST } from "../../vendor/desktop-commander/src/jace-commander/manifest.generated.ts";
 import { JC_MANIFEST } from "../../apps/jace-commander/src/manifest.generated.ts";
 import { CLI_COMMANDS } from "../../apps/jace-commander/src/cli-commands.ts";
@@ -177,6 +186,52 @@ describe("jc-tool-manifest drift gate", () => {
     expect(VENDOR_JC_MANIFEST.tools.filter((tool) => tool.name.startsWith("herdr_"))).toEqual(
       jcPortableManifest().tools.filter((tool) => tool.name.startsWith("herdr_"))
     );
+  });
+
+  it("both runtimes embed the canonical herdr argument validator byte-for-byte (npm run jc-contracts:generate)", () => {
+    const source = readFileSync(new URL(`../../${JC_HERDR_ARGUMENTS_SOURCE_PATH}`, import.meta.url), "utf8");
+    for (const generated of JC_GENERATED_HERDR_ARGUMENTS_PATHS) {
+      expect(readFileSync(new URL(`../../${generated}`, import.meta.url), "utf8")).toBe(
+        renderJcGeneratedHerdrArguments(source)
+      );
+    }
+  });
+
+  it("ACS's argument schemas and both runtimes accept and reject exactly the same herdr arguments", () => {
+    const corpus: Array<[string, unknown]> = [
+      ["herdr_status", {}],
+      ["herdr_status", { extra: 1 }],
+      ["herdr_terminals", { all: true }],
+      ["herdr_terminals", { all: "yes" }],
+      ["herdr_read", { terminal: "machine/t1", lines: 0 }],
+      ["herdr_read", { terminal: "t1", lines: 2001 }],
+      ["herdr_read", { terminal: "t1; touch /tmp/x" }],
+      ["herdr_read", { terminal: "t1", lines: 1.5 }],
+      ["herdr_prompt", { terminal: "t1", text: "go", wait: true, timeoutMs: 600000 }],
+      ["herdr_prompt", { terminal: "t1", text: "go", timeoutMs: 999 }],
+      ["herdr_prompt", { terminal: "t1", text: "a\u0000b" }],
+      ["herdr_prompt", { terminal: "t1", text: "x".repeat(8001) }],
+      ["herdr_prompt", { terminal: "t1", text: "" }],
+      ["herdr_orchestrate", { task: "review", agent: "codex", model: "openai/gpt-5", name: "jc-1", cwd: "/w" }],
+      ["herdr_orchestrate", { task: "review", agent: "bash" }],
+      ["herdr_orchestrate", { task: "review", cwd: "relative" }],
+      ["herdr_orchestrate", { task: "review", parent: "t1", noParent: true }],
+      ["herdr_orchestrate", { task: "review", parent: "t1", noParent: false, outliveParent: true }],
+      ["herdr_orchestrate", { task: "review", name: "Upper" }],
+      ["herdr_read", null],
+      ["herdr_read", ["t1"]]
+    ];
+    const schemas = JC_TOOL_ARGUMENT_SCHEMAS as Readonly<
+      Record<string, { safeParse(value: unknown): { success: boolean } }>
+    >;
+    let accepted = 0;
+    for (const [name, args] of corpus) {
+      const canonical = schemas[name]!.safeParse(args).success;
+      expect(appValidateHerdr(name, args) !== undefined, `${name} ${JSON.stringify(args)} (app)`).toBe(canonical);
+      expect(vendorValidateHerdr(name, args) !== undefined, `${name} ${JSON.stringify(args)} (vendor)`).toBe(canonical);
+      if (canonical) accepted += 1;
+    }
+    expect(accepted).toBe(6);
   });
 
   it("the CLI command table implements exactly the manifest's CLI verbs, each bound to its tool", () => {

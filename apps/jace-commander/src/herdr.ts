@@ -1,38 +1,111 @@
 /**
- * Read-only Herdr Core operations for the independent Jace Commander runtime.
+ * Herdr Core operations for the independent Jace Commander runtime.
  *
- * The handler is intentionally small and dependency-free: arguments are
- * validated before an argv array is built, hc is never run through a shell,
- * only an allowlisted environment is inherited, and all failures are typed.
- * Authorization happens in server.ts before any of these functions run.
+ * Arguments are checked with the canonical validator generated from
+ * packages/jc-tool-manifest (herdr-arguments.generated.ts) before an argv
+ * array is built; hc is never run through a shell; it runs inside the same
+ * bubblewrap workload sandbox as process and git tools, with only the
+ * herdr-core socket bound back in; it inherits an explicit environment
+ * allowlist; and all failures are typed. Authorization happens in server.ts
+ * before any of these functions run.
+ *
+ * JC never starts herdr-core. Before any call that needs the core, the
+ * resolved socket must already exist; otherwise the call fails with
+ * core_unreachable instead of letting hc auto-start a second core.
  */
 import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { JC_HERDR_AGENTS, validateJcHerdrArguments } from './herdr-arguments.generated.js';
+import { IntegrationError } from './integrations.js';
+import { assertSandboxReady, sandboxArgv, type SandboxPolicy } from './sandbox.js';
 
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
-const TERMINAL = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/u;
-const HERDR_NAMES = new Set(['herdr_status', 'herdr_terminals', 'herdr_read', 'herdr_prompt', 'herdr_orchestrate']);
-const AGENTS = new Set(['claude', 'codex', 'gemini', 'opencode', 'hermes', 'pi']);
+/** Applied after validation when a prompt waits and the caller gave no timeout. */
+export const HERDR_DEFAULT_PROMPT_WAIT_MS = 120_000;
+/** Extra time the outer kill allows beyond hc's own --timeout for a waiting prompt. */
+export const HERDR_WAIT_GRACE_MS = 15_000;
+const SESSION = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u;
+const MAX_PATH = 4096;
+/** The only names hc inherits. HC_SESSION is validated and HC_SOCKET is always set by JC. */
+const FORWARDED_ENV = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME'] as const;
+const AGENTS: ReadonlySet<string> = new Set<string>(JC_HERDR_AGENTS);
+
+export interface HerdrWorkload {
+  readonly policy: SandboxPolicy;
+  readonly homeDir: string;
+  readonly stateDir: string;
+}
 
 export interface HerdrOptions {
   env?: NodeJS.ProcessEnv;
+  /** Outer kill timeout for calls that do not wait on an agent turn. */
   timeoutMs?: number;
   spawn?: typeof nodeSpawn;
+  /** The workload sandbox hc runs in. Without one, nothing runs. */
+  workload?: HerdrWorkload;
+  /** Overridable for tests; defaults to process.getuid(). */
+  uid?: number;
 }
 
 type Result =
   | { ok: true; result?: unknown; reachable?: boolean; version?: string; terminalCount?: number | null; truncated?: boolean }
   | { ok: false; error: { kind: string; message: string } };
 
-function safeEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function absolutePath(value: string | undefined): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_PATH || value.includes('\0') || !path.isAbsolute(value)) {
+    return undefined;
+  }
+  return path.resolve(value);
+}
+
+export type HerdrSocketResolution =
+  | { ok: true; socket: string; session: string }
+  | { ok: false; message: string };
+
+/**
+ * Mirrors herdr-core's own socket lookup (HC_SOCKET, then the runtime dir,
+ * then the state dir). herdr-core's config.toml `socket` key is not read
+ * here; operators who move the socket set HC_SOCKET for JC instead.
+ */
+export function resolveHerdrSocket(env: NodeJS.ProcessEnv, uid: number | undefined, exists: (target: string) => boolean = fs.existsSync): HerdrSocketResolution {
+  const session = env.HC_SESSION ?? 'default';
+  if (!SESSION.test(session)) return { ok: false, message: 'HC_SESSION must be a folder-safe name' };
+  if (env.HC_SOCKET !== undefined) {
+    const socket = absolutePath(env.HC_SOCKET);
+    return socket ? { ok: true, socket, session } : { ok: false, message: 'HC_SOCKET must be an absolute path' };
+  }
+  const runtimeDir = absolutePath(env.XDG_RUNTIME_DIR);
+  if (runtimeDir) return { ok: true, socket: path.join(runtimeDir, 'herdr-core', `${session}.sock`), session };
+  if (uid !== undefined && exists(`/run/user/${uid}`)) {
+    return { ok: true, socket: path.join(`/run/user/${uid}`, 'herdr-core', `${session}.sock`), session };
+  }
+  const home = absolutePath(env.HOME);
+  const stateHome = absolutePath(env.XDG_STATE_HOME) ?? (home ? path.join(home, '.local', 'state') : undefined);
+  if (!stateHome) return { ok: false, message: 'cannot locate the herdr-core socket (set HC_SOCKET)' };
+  return { ok: true, socket: path.join(stateHome, 'herdr-core', session, `${session}.sock`), session };
+}
+
+/** The explicit environment hc receives: an allowlist plus the resolved session and socket. */
+export function herdrEnv(source: NodeJS.ProcessEnv, socket: HerdrSocketResolution): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ['PATH', 'HOME', 'XDG_CONFIG_HOME']) {
+  for (const key of FORWARDED_ENV) {
     if (typeof source[key] === 'string') env[key] = source[key];
   }
-  for (const [key, value] of Object.entries(source)) {
-    if (key.startsWith('HC_') && !/(TOKEN|KEY|SECRET|PASSWORD)/iu.test(key) && typeof value === 'string') env[key] = value;
+  if (socket.ok) {
+    env.HC_SESSION = socket.session;
+    env.HC_SOCKET = socket.socket;
   }
   return env;
+}
+
+function isSocket(target: string): boolean {
+  try {
+    return fs.statSync(target).isSocket();
+  } catch {
+    return false;
+  }
 }
 
 function parseJson(text: string): unknown | undefined {
@@ -45,46 +118,6 @@ function parseJson(text: string): unknown | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function validate(name: string, args: unknown): Record<string, unknown> | undefined {
-  if (!HERDR_NAMES.has(name) || !isRecord(args)) return undefined;
-  if (name === 'herdr_status') return Object.keys(args).length === 0 ? args : undefined;
-  if (name === 'herdr_terminals') {
-    return Object.keys(args).every((key) => key === 'all') && (args.all === undefined || typeof args.all === 'boolean')
-      ? args
-      : undefined;
-  }
-  if (name === 'herdr_prompt') {
-    if (!Object.keys(args).every((key) => ['terminal', 'text', 'wait', 'timeoutMs'].includes(key))) return undefined;
-    if (typeof args.terminal !== 'string' || !TERMINAL.test(args.terminal)) return undefined;
-    if (typeof args.text !== 'string' || args.text.length < 1 || args.text.length > 8000 || args.text.includes('\0')) return undefined;
-    if (args.wait !== undefined && typeof args.wait !== 'boolean') return undefined;
-    if (args.timeoutMs !== undefined &&
-        (typeof args.timeoutMs !== 'number' || !Number.isInteger(args.timeoutMs) || args.timeoutMs < 1000 || args.timeoutMs > 600_000)) return undefined;
-    return args;
-  }
-  if (name === 'herdr_orchestrate') {
-    const allowed = ['task', 'agent', 'model', 'name', 'cwd', 'parent', 'noParent', 'outliveParent'];
-    if (!Object.keys(args).every((key) => allowed.includes(key))) return undefined;
-    if (typeof args.task !== 'string' || args.task.length < 1 || args.task.length > 8000 || args.task.includes('\0')) return undefined;
-    if (args.agent !== undefined && (typeof args.agent !== 'string' || !AGENTS.has(args.agent))) return undefined;
-    if (args.model !== undefined && (typeof args.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$/u.test(args.model))) return undefined;
-    if (args.name !== undefined && (typeof args.name !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/u.test(args.name))) return undefined;
-    if (args.cwd !== undefined && (typeof args.cwd !== 'string' || args.cwd.length < 1 || args.cwd.length > 4096 || !args.cwd.startsWith('/') || args.cwd.includes('\0'))) return undefined;
-    if (args.parent !== undefined && (typeof args.parent !== 'string' || !TERMINAL.test(args.parent))) return undefined;
-    for (const flag of ['noParent', 'outliveParent']) {
-      if (args[flag] !== undefined && typeof args[flag] !== 'boolean') return undefined;
-    }
-    if (args.parent !== undefined && args.noParent === true) return undefined;
-    return args;
-  }
-  const keys = Object.keys(args).sort();
-  if (![...keys].every((key) => key === 'terminal' || key === 'lines')) return undefined;
-  if (typeof args.terminal !== 'string' || !TERMINAL.test(args.terminal)) return undefined;
-  if (args.lines !== undefined &&
-      (typeof args.lines !== 'number' || !Number.isInteger(args.lines) || args.lines < 0 || args.lines > 2000)) return undefined;
-  return args;
 }
 
 function failure(code: number | null, signal: NodeJS.Signals | null, spawnError: NodeJS.ErrnoException | undefined, stderr: string, timedOut: boolean): Result {
@@ -105,45 +138,83 @@ function failure(code: number | null, signal: NodeJS.Signals | null, spawnError:
 }
 
 export function createHerdrHandlers(options: HerdrOptions = {}) {
-  const env = safeEnv(options.env ?? process.env);
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const run = (argv: string[]): Promise<{ output: string; truncated: boolean } | Result> => new Promise((resolve) => {
-    const child = (options.spawn ?? nodeSpawn)('hc', argv, {
-      env,
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true
-    } satisfies SpawnOptions);
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    let outSize = 0;
-    let errSize = 0;
-    let truncated = false;
-    let timedOut = false;
-    let spawnError: NodeJS.ErrnoException | undefined;
-    const collect = (target: Buffer[], chunk: Buffer, size: number): number => {
-      const room = Math.max(0, MAX_OUTPUT_BYTES - size);
-      if (chunk.byteLength > room) truncated = true;
-      if (room > 0) target.push(chunk.subarray(0, room));
-      return size + chunk.byteLength;
-    };
-    child.stdout!.on('data', (chunk: Buffer) => { outSize = collect(stdout, chunk, outSize); });
-    child.stderr!.on('data', (chunk: Buffer) => { errSize = collect(stderr, chunk, errSize); });
-    child.once('error', (error) => { spawnError = error; });
-    const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
-    child.once('close', (code, signal) => {
-      clearTimeout(timer);
-      const out = Buffer.concat(stdout).toString('utf8');
-      const err = Buffer.concat(stderr).toString('utf8');
-      if (spawnError || code !== 0) resolve(failure(code, signal, spawnError, err, timedOut));
-      else resolve({ output: out, truncated });
-    });
-  });
+  const source = options.env ?? process.env;
+  const uid = options.uid ?? (typeof process.getuid === 'function' ? process.getuid() : undefined);
+  const socket = resolveHerdrSocket(source, uid);
+  const baseEnv = herdrEnv(source, socket);
+  const defaultTimeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  const invoke = async (name: string, args: unknown, argv: (value: Record<string, unknown>) => string[], allowText = false): Promise<Result> => {
-    const checked = validate(name, args);
+  /** Every call needs a proven sandbox; calls that talk to the core also need its socket to exist already. */
+  const prepare = (needsCore: boolean): { argv: (inner: string[]) => string[]; env: NodeJS.ProcessEnv } | Result => {
+    if (!socket.ok) return { ok: false, error: { kind: 'invalid_config', message: socket.message } };
+    if (needsCore && !isSocket(socket.socket)) {
+      return {
+        ok: false,
+        error: { kind: 'core_unreachable', message: `no herdr-core socket for session ${socket.session}; start herdr-core first (JC never starts it)` }
+      };
+    }
+    const workload = options.workload;
+    if (!workload) return { ok: false, error: { kind: 'JC_SANDBOX_UNAVAILABLE', message: 'no workload sandbox is configured; nothing ran' } };
+    try {
+      assertSandboxReady(workload.policy, workload.homeDir, workload.stateDir);
+    } catch (error) {
+      if (error instanceof IntegrationError) return { ok: false, error: { kind: error.code, message: error.message } };
+      throw error;
+    }
+    const bwrap = workload.policy.isolation === 'bwrap';
+    const bindBack = needsCore ? [socket.socket] : [];
+    return {
+      // The runtime dir is masked in the sandbox; only the core socket itself is bound back.
+      argv: (inner) => sandboxArgv(workload.policy, ['hc', ...inner], '/', { network: 'none', bindBack }),
+      env: bwrap ? { ...baseEnv, TMPDIR: '/tmp' } : baseEnv
+    };
+  };
+
+  const run = async (inner: string[], runOptions: { needsCore?: boolean; timeoutMs?: number } = {}): Promise<{ output: string; truncated: boolean } | Result> => {
+    const prepared = prepare(runOptions.needsCore ?? true);
+    if (!('argv' in prepared)) return prepared;
+    const argv = prepared.argv(inner);
+    const timeoutMs = runOptions.timeoutMs ?? defaultTimeoutMs;
+    return new Promise((resolve) => {
+      const child = (options.spawn ?? nodeSpawn)(argv[0]!, argv.slice(1), {
+        env: prepared.env,
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true
+      } satisfies SpawnOptions);
+      const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
+      let outSize = 0;
+      let errSize = 0;
+      let truncated = false;
+      let timedOut = false;
+      let spawnError: NodeJS.ErrnoException | undefined;
+      const collect = (target: Buffer[], chunk: Buffer, size: number): number => {
+        const room = Math.max(0, MAX_OUTPUT_BYTES - size);
+        if (chunk.byteLength > room) truncated = true;
+        if (room > 0) target.push(chunk.subarray(0, room));
+        return size + chunk.byteLength;
+      };
+      child.stdout!.on('data', (chunk: Buffer) => { outSize = collect(stdout, chunk, outSize); });
+      child.stderr!.on('data', (chunk: Buffer) => { errSize = collect(stderr, chunk, errSize); });
+      child.once('error', (error) => { spawnError = error; });
+      const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
+      child.once('close', (code, signal) => {
+        clearTimeout(timer);
+        const out = Buffer.concat(stdout).toString('utf8');
+        const err = Buffer.concat(stderr).toString('utf8');
+        if (spawnError || code !== 0) resolve(failure(code, signal, spawnError, err, timedOut));
+        else resolve({ output: out, truncated });
+      });
+    });
+  };
+
+  type Plan = { argv: string[]; timeoutMs?: number };
+  const invoke = async (name: string, args: unknown, plan: (value: Record<string, unknown>) => Plan, allowText = false): Promise<Result> => {
+    const checked = validateJcHerdrArguments(name, args);
     if (!checked) return { ok: false, error: { kind: 'invalid_argument', message: 'invalid herdr tool arguments' } };
-    const result = await run(argv(checked));
+    const planned = plan(checked);
+    const result = await run(planned.argv, { timeoutMs: planned.timeoutMs });
     if (!('output' in result)) return result;
     const parsed = parseJson(result.output);
     if (parsed === undefined && !result.truncated && !allowText) {
@@ -154,10 +225,11 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
 
   return Object.freeze({
     status: async (args: unknown): Promise<Result> => {
-      if (!validate('herdr_status', args)) {
+      if (!validateJcHerdrArguments('herdr_status', args)) {
         return { ok: false, error: { kind: 'invalid_argument', message: 'invalid herdr tool arguments' } };
       }
-      const version = await run(['--version']);
+      // --version never contacts the core, so it does not need the socket.
+      const version = await run(['--version'], { needsCore: false });
       if (!('output' in version)) return version;
       if (version.truncated || version.output.trim().length === 0) {
         return { ok: false, error: { kind: 'invalid_output', message: 'hc returned an invalid version response' } };
@@ -177,13 +249,13 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
     terminals: (args: unknown): Promise<Result> => invoke(
       'herdr_terminals',
       args,
-      (value) => ['ls', ...(value.all === true ? ['--all'] : []), '--json'],
+      (value) => ({ argv: ['ls', ...(value.all === true ? ['--all'] : []), '--json'] }),
     ),
     read: (args: unknown): Promise<Result> => invoke(
       'herdr_read',
       args,
       // The default is applied here, after validation, never to signed arguments.
-      (value) => ['read', String(value.terminal), '--lines', String(value.lines ?? 100), '--json'],
+      (value) => ({ argv: ['read', String(value.terminal), '--lines', String(value.lines ?? 100), '--json'] }),
       true,
     ),
     prompt: (args: unknown): Promise<Result> => invoke(
@@ -191,11 +263,13 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
       args,
       (value) => {
         const argv = ['send', String(value.terminal), String(value.text), '--json'];
-        if (value.wait === true) {
-          argv.push('--wait');
-          if (value.timeoutMs !== undefined) argv.push('--timeout', String(Math.ceil(Number(value.timeoutMs) / 1000)));
-        }
-        return argv;
+        if (value.wait !== true) return { argv };
+        // A waiting prompt always passes hc an explicit --timeout, and the outer
+        // kill allows that wait plus a grace period, so a long turn is never cut
+        // off early (which would invite a duplicate resend).
+        const waitMs = typeof value.timeoutMs === 'number' ? value.timeoutMs : HERDR_DEFAULT_PROMPT_WAIT_MS;
+        argv.push('--wait', '--timeout', String(Math.ceil(waitMs / 1000)));
+        return { argv, timeoutMs: Math.max(defaultTimeoutMs, waitMs + HERDR_WAIT_GRACE_MS) };
       },
       true,
     ),
@@ -213,7 +287,7 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
         if (value.outliveParent === true) argv.push('--outlive-parent');
         if (typeof value.model === 'string') argv.push('--model', value.model);
         argv.push(agent, String(value.task));
-        return argv;
+        return { argv };
       },
       true,
     ),

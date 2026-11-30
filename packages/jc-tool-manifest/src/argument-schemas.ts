@@ -1,5 +1,6 @@
 import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
+import { validateJcHerdrArguments, type JcHerdrToolName } from "./herdr-arguments.js";
 
 /**
  * Strict per-tool argument schemas for the Jace Commander (`acs.jc.v1`) tool
@@ -32,15 +33,12 @@ const ENV_MAP = z
       .refine((value) => !value.includes("\0"), "env values must not contain NUL")
   )
   .refine((value) => Object.keys(value).length <= 32, "at most 32 environment variables");
-const HERDR_TERMINAL = z.string().regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/u);
-const HERDR_TEXT = z
-  .string()
-  .min(1)
-  .max(8000)
-  .refine((value) => !value.includes("\0"), "text must not contain NUL");
-const HERDR_NAME = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/u);
-const HERDR_MODEL = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$/u);
-const HERDR_PROMPT_TIMEOUT_MS = z.number().int().min(1000).max(600_000);
+function herdrSchema(name: JcHerdrToolName): z.ZodType<Record<string, unknown>> {
+  return z.custom<Record<string, unknown>>(
+    (value) => validateJcHerdrArguments(name, value) !== undefined,
+    `invalid ${name} arguments`
+  );
+}
 const WAIT_MS = z.number().int().min(0).max(60_000);
 const NORMALIZED_ABSOLUTE = ABSOLUTE.refine(
   (value) => normalize(value) === value,
@@ -312,33 +310,11 @@ export const JC_TOOL_ARGUMENT_SCHEMAS: Readonly<Record<JcToolName, z.ZodType>> =
   jc_doctor: z.strictObject({}),
   ping: z.strictObject({}),
   get_config: z.strictObject({}),
-  herdr_status: z.strictObject({}),
-  herdr_terminals: z.strictObject({ all: z.boolean().optional() }),
-  herdr_read: z.strictObject({
-    terminal: HERDR_TERMINAL,
-    // No default here: the signed argument set must stay exactly what the
-    // caller delivered. The handler applies the documented default after
-    // capability verification.
-    lines: z.number().int().min(0).max(2000).optional()
-  }),
-  herdr_prompt: z.strictObject({
-    terminal: HERDR_TERMINAL,
-    text: HERDR_TEXT,
-    // No defaults: the handler applies them after capability verification.
-    wait: z.boolean().optional(),
-    timeoutMs: HERDR_PROMPT_TIMEOUT_MS.optional()
-  }),
-  herdr_orchestrate: z.strictObject({
-    task: HERDR_TEXT,
-    agent: z.enum(["claude", "codex", "gemini", "opencode", "hermes", "pi"]).optional(),
-    model: HERDR_MODEL.optional(),
-    name: HERDR_NAME.optional(),
-    cwd: ABSOLUTE.optional(),
-    parent: HERDR_TERMINAL.optional(),
-    noParent: z.boolean().optional(),
-    outliveParent: z.boolean().optional()
-  }).refine(
-    (args) => !(args.parent !== undefined && args.noParent === true),
-    "parent and noParent are mutually exclusive"
-  )
+  // Herdr rules live in one dependency-free file that both JC runtimes embed
+  // byte-for-byte (scripts/jc-tool-manifest.ts); these schemas only wrap it.
+  herdr_status: herdrSchema("herdr_status"),
+  herdr_terminals: herdrSchema("herdr_terminals"),
+  herdr_read: herdrSchema("herdr_read"),
+  herdr_prompt: herdrSchema("herdr_prompt"),
+  herdr_orchestrate: herdrSchema("herdr_orchestrate")
 });
