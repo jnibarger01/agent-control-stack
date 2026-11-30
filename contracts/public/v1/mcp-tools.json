@@ -898,6 +898,405 @@
       }
     },
     {
+      "name": "redaction.scan",
+      "exposure": "remote",
+      "description": "Scan text for secrets and PII. Returns redacted output and a count of sensitive values found. Read-only.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "context": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:read"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "receipt.verify",
+      "exposure": "remote",
+      "description": "Verify the hash-chained audit log integrity. Returns verification status and any detected anomalies. Read-only.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:read"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "work_item.claim",
+      "exposure": "remote",
+      "description": "Claim an approved work item with a fencing token. Verifies the expected action hash to prevent TOCTOU. Returns lease token and fencing epoch.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workerId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedActionHash": {
+            "type": "string",
+            "minLength": 1
+          },
+          "leaseMs": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "workerId",
+          "expectedActionHash"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:approve"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "work_item.release",
+      "exposure": "remote",
+      "description": "Release a work item claim using the lease token. Returns the work item to pending_policy for re-claiming.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workerId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "leaseToken": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "workerId",
+          "leaseToken"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:approve"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "actor.register",
+      "exposure": "remote",
+      "description": "Register a new actor in the registry. Requires approval scope.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "actorType": {
+            "type": "string",
+            "enum": [
+              "HUMAN",
+              "SYSTEM",
+              "AGENT",
+              "SERVICE"
+            ]
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "externalRef": {
+            "type": "string"
+          },
+          "registeredByActorId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "actorType",
+          "displayName"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:approve"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "actor.revoke",
+      "exposure": "remote",
+      "description": "Revoke an actor by setting its registry agent to OFFLINE. Requires approval scope.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "actorId"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:approve"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "capability.grant",
+      "exposure": "remote",
+      "description": "Grant capabilities to a registered agent. Replaces the agent's full capability set. Requires approval scope.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": {
+                  "type": "string"
+                },
+                "inputSchema": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "agentId",
+          "capabilities",
+          "actorId"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:approve"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "capability.revoke",
+      "exposure": "remote",
+      "description": "Revoke specific capabilities from a registered agent by name. Requires approval scope.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "capabilityNames": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "agentId",
+          "capabilityNames",
+          "actorId"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:approve"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "trace.emit",
+      "exposure": "remote",
+      "description": "Write a custom audit event to the hash-chained log. Accepts arbitrary event fields for tracing and debugging. Requires approval scope.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "workItemId": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "requestHash": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "outputBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "exitCode": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "actor",
+          "agentId"
+        ],
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:approve"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "consult_advisor",
       "exposure": "remote",
       "description": "Ask the configured advisor at one checkpoint. Guidance is evidence for the executor and is not approval or completion.",
