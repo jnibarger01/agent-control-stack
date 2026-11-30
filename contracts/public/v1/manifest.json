@@ -14,7 +14,7 @@
   ],
   "hashes": {
     "openapi.json": "sha256:b3d37f696c5e7590008bdc0cb814b23f5d1aaedca5f4b9a76b5150828eb63ef6",
-    "mcp-tools.json": "sha256:1bad066a24aa74d78fae9a8d5a977a106e1d7271b0f235e53253a403142dd5f1",
+    "mcp-tools.json": "sha256:020e02cd062586309bb8796284ead40baea93c78cde7f5e75d883d469d59e557",
     "examples.json": "sha256:cf25f904859bbdfc4ff57f017a87abefb3f7216aad5278f27f58ef1a7f9ceea3",
     "client.mjs": "sha256:40083bf2747e1d7b6146732a45bab35bd5956b328a74144ecd27c0716bbd6eab"
   }

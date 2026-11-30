@@ -102,7 +102,10 @@ const frozenRequiredToolNames = [
       name !== "trace.query" &&
       name !== "work_item.get_with_history" &&
       name !== "approval.list_pending" &&
-      name !== "heartbeat.status"
+      name !== "heartbeat.status" &&
+      name !== "envelope.validate" &&
+      name !== "envelope.diff" &&
+      name !== "audit.export"
   ),
   ...portfolioToolNames
 ] as const;

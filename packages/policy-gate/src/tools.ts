@@ -1,4 +1,9 @@
-import { ControlStackError, stableHash } from "@agent-control-stack/shared";
+import {
+  ControlStackError,
+  stableHash,
+  type AuditChainVerification,
+  formatAuditChainJsonl
+} from "@agent-control-stack/shared";
 import {
   type ApprovalGrant,
   createWorkItemSchema,
@@ -42,7 +47,10 @@ export const workItemToolNames = [
   "trace.query",
   "work_item.get_with_history",
   "approval.list_pending",
-  "heartbeat.status"
+  "heartbeat.status",
+  "envelope.validate",
+  "envelope.diff",
+  "audit.export"
 ] as const;
 
 // Note: claim_next_approved_work_item and claim_approved_work_item_by_id are
@@ -67,6 +75,9 @@ const getWithHistoryInputSchema = z
   .strict();
 const approvalListPendingInputSchema = z.object({ olderThanMinutes: z.number().int().min(0).optional() }).strict();
 const heartbeatStatusInputSchema = z.object({}).strict();
+const _envelopeValidateInputSchema = createWorkItemSchema;
+const envelopeDiffInputSchema = z.object({ id: z.string().min(1), expectedHash: z.string().min(1) }).strict();
+const auditExportInputSchema = z.object({ verify: z.boolean().optional() }).strict();
 const unblockInputSchema = idInputSchema.extend({ actor: z.string().min(1) });
 const claimInputSchema = z.object({
   workerId: z.string().min(1),
@@ -722,6 +733,70 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
           lastError: a.lastError
         }));
       return { staleAgents };
+    },
+    "envelope.validate"(input: unknown): { valid: boolean; actionHash: string; errors?: string[] } {
+      const result = createWorkItemSchema.safeParse(input);
+      if (!result.success) {
+        return {
+          valid: false,
+          actionHash: "",
+          errors: result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`)
+        };
+      }
+      const hash = executionActionHash(result.data as unknown as Parameters<typeof executionActionHash>[0]);
+      return { valid: true, actionHash: hash };
+    },
+    "envelope.diff"(input: unknown): {
+      match: boolean;
+      currentHash: string;
+      expectedHash: string;
+      changedFields?: string[];
+    } {
+      const parsed = envelopeDiffInputSchema.parse(input);
+      const workItem = store.get(parsed.id);
+      if (!workItem) throw new ControlStackError(`work item ${parsed.id} not found`, "NOT_FOUND");
+      const currentHash = executionActionHash(workItem);
+      const match = currentHash === parsed.expectedHash;
+      if (match) return { match: true, currentHash, expectedHash: parsed.expectedHash };
+      // Identify which hash-bound fields differ by recomputing each field's contribution
+      const hashFields = ["requester", "intent", "target", "requestedActions", "risk"] as const;
+      const changedFields: string[] = [];
+      const baseline = {
+        id: workItem.id,
+        requester: workItem.requester,
+        intent: workItem.intent,
+        target: workItem.target,
+        requestedActions: workItem.requestedActions,
+        risk: workItem.risk
+      };
+      for (const field of hashFields) {
+        const without = { ...baseline, [field]: "__SENTINEL__" };
+        const withoutHash = stableHash({
+          domain: "acs.execution-action",
+          workItemId: without.id,
+          requester: without.requester,
+          intent: without.intent,
+          target: without.target,
+          requestedActions: without.requestedActions,
+          risk: without.risk
+        });
+        // If removing this field changes the hash differently, it contributed to the mismatch
+        if (withoutHash !== currentHash) changedFields.push(field);
+      }
+      return { match: false, currentHash, expectedHash: parsed.expectedHash, changedFields };
+    },
+    "audit.export"(input: unknown): { jsonl: string; eventCount: number; verification?: AuditChainVerification } {
+      const parsed = auditExportInputSchema.parse(input);
+      const events = store.readEvents({ limit: MAX_EVENT_LIMIT });
+      const jsonl = formatAuditChainJsonl(events);
+      const result: { jsonl: string; eventCount: number; verification?: AuditChainVerification } = {
+        jsonl,
+        eventCount: events.length
+      };
+      if (parsed.verify) {
+        result.verification = store.verifyAuditChain();
+      }
+      return result;
     },
     approve_work_item(input: unknown): { decision: PolicyDecision; workItem: WorkItem; approvals: ApprovalGrant[] } {
       return gateApproval(store, policy, input);

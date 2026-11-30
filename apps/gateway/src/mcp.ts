@@ -652,6 +652,9 @@ function isMutatingTool(name: McpToolName): boolean {
     "work_item.get_with_history",
     "approval.list_pending",
     "heartbeat.status",
+    "envelope.validate",
+    "envelope.diff",
+    "audit.export",
     "open_acs_dashboard",
     "get_execution_detail"
   ].includes(name);

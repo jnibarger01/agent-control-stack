@@ -405,6 +405,9 @@ export const gatewayMcpInputSchemas = {
     .strict(),
   "approval.list_pending": z.object({ olderThanMinutes: z.number().int().min(0).optional() }).strict(),
   "heartbeat.status": z.object({}).strict(),
+  "envelope.validate": createWorkItemSchema,
+  "envelope.diff": z.object({ id: z.string().min(1), expectedHash: z.string().min(1) }).strict(),
+  "audit.export": z.object({ verify: z.boolean().optional() }).strict(),
   open_acs_dashboard: z.object({}),
   get_execution_detail: idSchema,
   "portfolio.get_summary": z.object({}).strict(),
@@ -432,6 +435,9 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
     case "work_item.get_with_history":
     case "approval.list_pending":
     case "heartbeat.status":
+    case "envelope.validate":
+    case "envelope.diff":
+    case "audit.export":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -461,6 +467,9 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
     case "work_item.get_with_history":
     case "approval.list_pending":
     case "heartbeat.status":
+    case "envelope.validate":
+    case "envelope.diff":
+    case "audit.export":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -518,6 +527,12 @@ export function mcpToolDescription(name: McpToolName): string {
       return "List work items awaiting approval, sorted by age. Optionally filter to items older than N minutes. Read-only.";
     case "heartbeat.status":
       return "List agents whose heartbeat status is OFFLINE, ERROR, or UNKNOWN. These agents should be treated as unavailable. Read-only.";
+    case "envelope.validate":
+      return "Validate a work-item envelope against the schema and compute its execution action hash. Does not create a work item. Read-only.";
+    case "envelope.diff":
+      return "Compare a work item's current action hash against an expected hash. Reports whether the envelope changed after review and which fields differ. Read-only.";
+    case "audit.export":
+      return "Export the hash-chained audit log as self-verifying JSONL. Optionally verify chain integrity before export. Read-only.";
     case "portfolio.get_summary":
       return "Read the Visualizer GitHub portfolio summary. This never mutates GitHub.";
     case "portfolio.list_repositories":
