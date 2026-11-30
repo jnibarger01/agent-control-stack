@@ -43,10 +43,6 @@ function isRecord(value: unknown): value is Args {
   return proto === Object.prototype || proto === null;
 }
 
-function onlyKeys(args: Args, allowed: readonly string[]): boolean {
-  return Object.keys(args).every((key) => allowed.includes(key));
-}
-
 function optionalBoolean(value: unknown): boolean {
   return value === undefined || typeof value === "boolean";
 }
@@ -73,53 +69,109 @@ export function isJcHerdrToolName(name: string): name is JcHerdrToolName {
   return (JC_HERDR_TOOL_NAMES as readonly string[]).includes(name);
 }
 
+/** The first rule a Herdr argument set breaks: the field ("" for the whole set) and why. */
+export interface JcHerdrArgumentIssue {
+  path: string;
+  message: string;
+}
+
+function issue(path: string, message: string): JcHerdrArgumentIssue {
+  return { path, message };
+}
+
+function unknownKey(args: Args, allowed: readonly string[]): JcHerdrArgumentIssue | undefined {
+  const extra = Object.keys(args).find((key) => !allowed.includes(key));
+  return extra === undefined ? undefined : issue(extra, "unrecognized argument");
+}
+
+function checkOptionalBoolean(args: Args, key: string): JcHerdrArgumentIssue | undefined {
+  return optionalBoolean(args[key]) ? undefined : issue(key, "must be a boolean");
+}
+
+function checkTerminal(args: Args, key: string, optional: boolean): JcHerdrArgumentIssue | undefined {
+  if (optional && args[key] === undefined) return undefined;
+  return terminal(args[key]) ? undefined : issue(key, "must be a herdr terminal id");
+}
+
+function checkText(args: Args, key: string): JcHerdrArgumentIssue | undefined {
+  return text(args[key])
+    ? undefined
+    : issue(key, `must be 1 to ${JC_HERDR_LIMITS.textMaxLength} characters with no NUL`);
+}
+
+function checkOptionalInteger(args: Args, key: string, min: number, max: number): JcHerdrArgumentIssue | undefined {
+  if (args[key] === undefined || integerIn(args[key], min, max)) return undefined;
+  return issue(key, `must be an integer from ${min} to ${max}`);
+}
+
+/**
+ * Returns the first rule the arguments break, or undefined when they satisfy
+ * the tool's contract. A name that is not a Herdr tool is itself an issue.
+ */
+export function jcHerdrArgumentsIssue(name: string, args: unknown): JcHerdrArgumentIssue | undefined {
+  if (!isJcHerdrToolName(name)) return issue("", `${name} is not a herdr tool`);
+  if (!isRecord(args)) return issue("", "arguments must be a plain object");
+  switch (name) {
+    case "herdr_status":
+      return unknownKey(args, []);
+    case "herdr_terminals":
+      return unknownKey(args, ["all"]) ?? checkOptionalBoolean(args, "all");
+    case "herdr_read":
+      return (
+        unknownKey(args, ["terminal", "lines"]) ??
+        checkTerminal(args, "terminal", false) ??
+        checkOptionalInteger(args, "lines", 0, JC_HERDR_LIMITS.readMaxLines)
+      );
+    case "herdr_prompt":
+      return (
+        unknownKey(args, ["terminal", "text", "wait", "timeoutMs"]) ??
+        checkTerminal(args, "terminal", false) ??
+        checkText(args, "text") ??
+        checkOptionalBoolean(args, "wait") ??
+        checkOptionalInteger(
+          args,
+          "timeoutMs",
+          JC_HERDR_LIMITS.promptTimeoutMinMs,
+          JC_HERDR_LIMITS.promptTimeoutMaxMs
+        )
+      );
+    case "herdr_orchestrate": {
+      const allowed = ["task", "agent", "model", "name", "cwd", "parent", "noParent", "outliveParent"];
+      const first =
+        unknownKey(args, allowed) ??
+        checkText(args, "task") ??
+        (args.agent === undefined || (JC_HERDR_AGENTS as readonly unknown[]).includes(args.agent)
+          ? undefined
+          : issue("agent", `must be one of ${JC_HERDR_AGENTS.join(", ")}`)) ??
+        (args.model === undefined || (typeof args.model === "string" && MODEL.test(args.model))
+          ? undefined
+          : issue("model", "must be a herdr model id")) ??
+        (args.name === undefined || (typeof args.name === "string" && NAME.test(args.name))
+          ? undefined
+          : issue("name", "must be a lowercase herdr agent name")) ??
+        (args.cwd === undefined ||
+        (typeof args.cwd === "string" &&
+          args.cwd.length >= 1 &&
+          args.cwd.length <= JC_HERDR_LIMITS.cwdMaxLength &&
+          args.cwd.startsWith("/") &&
+          !args.cwd.includes("\0"))
+          ? undefined
+          : issue("cwd", `must be an absolute path of at most ${JC_HERDR_LIMITS.cwdMaxLength} characters with no NUL`)) ??
+        checkTerminal(args, "parent", true) ??
+        checkOptionalBoolean(args, "noParent") ??
+        checkOptionalBoolean(args, "outliveParent");
+      if (first) return first;
+      return args.parent !== undefined && args.noParent === true
+        ? issue("", "parent and noParent are mutually exclusive")
+        : undefined;
+    }
+  }
+}
+
 /**
  * Returns the arguments unchanged when they satisfy the tool's contract, or
  * undefined when they do not (including for a name that is not a Herdr tool).
  */
 export function validateJcHerdrArguments(name: string, args: unknown): Args | undefined {
-  if (!isJcHerdrToolName(name) || !isRecord(args)) return undefined;
-  switch (name) {
-    case "herdr_status":
-      return Object.keys(args).length === 0 ? args : undefined;
-    case "herdr_terminals":
-      return onlyKeys(args, ["all"]) && optionalBoolean(args.all) ? args : undefined;
-    case "herdr_read":
-      if (!onlyKeys(args, ["terminal", "lines"]) || !terminal(args.terminal)) return undefined;
-      if (args.lines !== undefined && !integerIn(args.lines, 0, JC_HERDR_LIMITS.readMaxLines)) return undefined;
-      return args;
-    case "herdr_prompt":
-      if (!onlyKeys(args, ["terminal", "text", "wait", "timeoutMs"])) return undefined;
-      if (!terminal(args.terminal) || !text(args.text) || !optionalBoolean(args.wait)) return undefined;
-      if (
-        args.timeoutMs !== undefined &&
-        !integerIn(args.timeoutMs, JC_HERDR_LIMITS.promptTimeoutMinMs, JC_HERDR_LIMITS.promptTimeoutMaxMs)
-      ) {
-        return undefined;
-      }
-      return args;
-    case "herdr_orchestrate": {
-      const allowed = ["task", "agent", "model", "name", "cwd", "parent", "noParent", "outliveParent"];
-      if (!onlyKeys(args, allowed) || !text(args.task)) return undefined;
-      if (args.agent !== undefined && !(JC_HERDR_AGENTS as readonly unknown[]).includes(args.agent)) return undefined;
-      if (args.model !== undefined && !(typeof args.model === "string" && MODEL.test(args.model))) return undefined;
-      if (args.name !== undefined && !(typeof args.name === "string" && NAME.test(args.name))) return undefined;
-      if (
-        args.cwd !== undefined &&
-        !(
-          typeof args.cwd === "string" &&
-          args.cwd.length >= 1 &&
-          args.cwd.length <= JC_HERDR_LIMITS.cwdMaxLength &&
-          args.cwd.startsWith("/") &&
-          !args.cwd.includes("\0")
-        )
-      ) {
-        return undefined;
-      }
-      if (args.parent !== undefined && !terminal(args.parent)) return undefined;
-      if (!optionalBoolean(args.noParent) || !optionalBoolean(args.outliveParent)) return undefined;
-      if (args.parent !== undefined && args.noParent === true) return undefined;
-      return args;
-    }
-  }
+  return jcHerdrArgumentsIssue(name, args) === undefined ? (args as Args) : undefined;
 }

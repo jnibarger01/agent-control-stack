@@ -1,6 +1,6 @@
 import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
-import { validateJcHerdrArguments, type JcHerdrToolName } from "./herdr-arguments.js";
+import { jcHerdrArgumentsIssue, type JcHerdrToolName } from "./herdr-arguments.js";
 
 /**
  * Strict per-tool argument schemas for the Jace Commander (`acs.jc.v1`) tool
@@ -34,10 +34,12 @@ const ENV_MAP = z
   )
   .refine((value) => Object.keys(value).length <= 32, "at most 32 environment variables");
 function herdrSchema(name: JcHerdrToolName): z.ZodType<Record<string, unknown>> {
-  return z.custom<Record<string, unknown>>(
-    (value) => validateJcHerdrArguments(name, value) !== undefined,
-    `invalid ${name} arguments`
-  );
+  // Same rules the runtimes run (herdr-arguments.ts), reported with the field
+  // that broke them so ACS rejects with a usable message.
+  return z.custom<Record<string, unknown>>().superRefine((value, ctx) => {
+    const found = jcHerdrArgumentsIssue(name, value);
+    if (found) ctx.addIssue({ code: "custom", path: found.path ? [found.path] : [], message: found.message });
+  });
 }
 const WAIT_MS = z.number().int().min(0).max(60_000);
 const NORMALIZED_ABSOLUTE = ABSOLUTE.refine(
