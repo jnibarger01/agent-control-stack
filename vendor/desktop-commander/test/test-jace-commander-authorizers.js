@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -201,8 +202,15 @@ await test('Herdr tools: standalone refuses, local still requires a verified cap
     `#!${process.execPath}\nconst fs=require('fs');fs.writeFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(' '));process.stdout.write(process.argv[2]==='--version'?'hc 0.1.22':'{"terminals":[]}');\n`,
     { mode: 0o700 },
   );
+  // A real listening socket stands in for herdr-core: JC refuses to run hc
+  // when no core socket exists, because hc would auto-start one.
+  const coreSocket = path.join(herdrBin, 'core.sock');
+  const core = net.createServer((connection) => connection.end());
+  await new Promise((resolve) => core.listen(coreSocket, resolve));
   const originalPath = process.env.PATH;
+  const originalSocket = process.env.HC_SOCKET;
   process.env.PATH = herdrBin;
+  process.env.HC_SOCKET = coreSocket;
   try {
     const localHerdr = await connect('local', {
       fetchImpl: async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
@@ -237,6 +245,9 @@ await test('Herdr tools: standalone refuses, local still requires a verified cap
     await localHerdr.close();
   } finally {
     process.env.PATH = originalPath;
+    if (originalSocket === undefined) delete process.env.HC_SOCKET;
+    else process.env.HC_SOCKET = originalSocket;
+    await new Promise((resolve) => core.close(resolve));
     fs.rmSync(herdrBin, { recursive: true, force: true });
   }
 });
