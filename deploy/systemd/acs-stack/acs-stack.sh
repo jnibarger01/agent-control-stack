@@ -134,7 +134,8 @@ stop_stack() {
   for unit in "${services[@]}" "$target"; do
     relations=$("${ctl[@]}" show "$unit" --value \
       --property=RequiredBy,RequisiteOf,BoundBy,ConsistsOf,PropagatesStopTo) || return 1
-    while IFS= read -r -a related; do
+    # systemctl prints each property on one line with its units separated by spaces, so split on whitespace.
+    while read -r -a related; do
       for dependent in "${related[@]}"; do
         if [[ " ${services[*]} $target " != *" $dependent "* ]]; then
           fail "stopping $unit could stop unmanaged unit $dependent"

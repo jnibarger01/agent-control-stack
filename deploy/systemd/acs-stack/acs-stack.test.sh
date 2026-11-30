@@ -73,6 +73,13 @@ cat >"$tmp/shims/journalctl" <<'SHIM'
 #!/usr/bin/env bash
 printf 'journal %s\n' "$*" >> "$TRACE"
 SHIM
+if ! command -v systemd-analyze >/dev/null 2>&1; then
+  # Minimal containers have no systemd; unit verification is then skipped rather than failing the fixture.
+  cat >"$tmp/shims/systemd-analyze" <<'SHIM'
+#!/usr/bin/env bash
+printf 'systemd-analyze %s\n' "$*" >> "${TRACE:-/dev/null}"
+SHIM
+fi
 chmod +x "$tmp/shims/"*
 export PATH="$tmp/shims:$PATH"
 [[ $(command -v systemctl) == "$tmp/shims/systemctl" ]]
@@ -226,6 +233,12 @@ FAIL_JOB="stop $bridge" expect_status 1 "$cli" restart
 [[ $(job_trace) == "stop $proxy"$'\n'"stop $bridge" ]]
 : >"$TRACE"
 STOP_RELATION=outside.service expect_status 1 "$cli" stop
+if job_trace; then exit 1; fi
+: >"$TRACE"
+STOP_RELATION="$target $proxy" expect_status 0 "$cli" stop
+[[ $(job_trace) == "$stop_jobs" ]]
+: >"$TRACE"
+STOP_RELATION="$proxy outside.service" expect_status 1 "$cli" stop
 if job_trace; then exit 1; fi
 
 : >"$TRACE"
