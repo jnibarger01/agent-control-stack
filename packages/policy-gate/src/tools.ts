@@ -15,6 +15,7 @@ import {
   type PrivilegedTransitionOptions,
   type ReadEventsOptions,
   type StoredAuditEvent,
+  type RegistryAgentDetail,
   DEFAULT_EVENT_LIMIT,
   MAX_EVENT_LIMIT,
   type WorkItem,
@@ -39,7 +40,9 @@ export const workItemToolNames = [
   "explain_policy",
   "policy.evaluate",
   "trace.query",
-  "work_item.get_with_history"
+  "work_item.get_with_history",
+  "approval.list_pending",
+  "heartbeat.status"
 ] as const;
 
 // Note: claim_next_approved_work_item and claim_approved_work_item_by_id are
@@ -62,6 +65,8 @@ const traceQueryInputSchema = z
 const getWithHistoryInputSchema = z
   .object({ id: z.string().min(1), eventLimit: z.number().int().min(0).max(MAX_EVENT_LIMIT).optional() })
   .strict();
+const approvalListPendingInputSchema = z.object({ olderThanMinutes: z.number().int().min(0).optional() }).strict();
+const heartbeatStatusInputSchema = z.object({}).strict();
 const unblockInputSchema = idInputSchema.extend({ actor: z.string().min(1) });
 const claimInputSchema = z.object({
   workerId: z.string().min(1),
@@ -681,6 +686,42 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
         limit: parsed.eventLimit ?? DEFAULT_EVENT_LIMIT
       });
       return { workItem, events };
+    },
+    "approval.list_pending"(input: unknown): {
+      count: number;
+      items: Array<{ id: string; actionHash: string; updatedAt: string; ageMinutes: number }>;
+    } {
+      const parsed = approvalListPendingInputSchema.parse(input);
+      const olderThanMinutes = parsed.olderThanMinutes ?? 0;
+      const now = Date.now();
+      const items = store
+        .list()
+        .filter((wi) => wi.status === "needs_approval")
+        .map((wi) => ({
+          id: wi.id,
+          actionHash: executionActionHash(wi),
+          updatedAt: wi.updatedAt,
+          ageMinutes: Math.floor((now - new Date(wi.updatedAt).getTime()) / 60_000)
+        }))
+        .filter((entry) => entry.ageMinutes >= olderThanMinutes)
+        .sort((a, b) => b.ageMinutes - a.ageMinutes);
+      return { count: items.length, items };
+    },
+    "heartbeat.status"(_input: unknown): {
+      staleAgents: Array<{ id: string; name: string; status: string; lastHeartbeatAt?: string; lastError?: string }>;
+    } {
+      heartbeatStatusInputSchema.parse(_input);
+      const agents: RegistryAgentDetail[] = store.listRegistryAgents();
+      const staleAgents = agents
+        .filter((a) => a.status === "OFFLINE" || a.status === "ERROR" || a.status === "UNKNOWN")
+        .map((a) => ({
+          id: a.id,
+          name: a.name,
+          status: a.status,
+          lastHeartbeatAt: a.lastHeartbeatAt,
+          lastError: a.lastError
+        }));
+      return { staleAgents };
     },
     approve_work_item(input: unknown): { decision: PolicyDecision; workItem: WorkItem; approvals: ApprovalGrant[] } {
       return gateApproval(store, policy, input);

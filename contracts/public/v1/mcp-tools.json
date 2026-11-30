@@ -663,6 +663,50 @@
       }
     },
     {
+      "name": "approval.list_pending",
+      "exposure": "remote",
+      "description": "List work items awaiting approval, sorted by age. Optionally filter to items older than N minutes. Read-only.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "olderThanMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:read"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "heartbeat.status",
+      "exposure": "remote",
+      "description": "List agents whose heartbeat status is OFFLINE, ERROR, or UNKNOWN. These agents should be treated as unavailable. Read-only.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "requiredScopes": [
+        "acs:work:read"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "consult_advisor",
       "exposure": "remote",
       "description": "Ask the configured advisor at one checkpoint. Guidance is evidence for the executor and is not approval or completion.",

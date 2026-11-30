@@ -97,7 +97,12 @@ const mcp = {
 /** Tools that must stay frozen in both mcp-tools.json and the compatibility baseline. */
 const frozenRequiredToolNames = [
   ...workItemToolNames.filter(
-    (name) => name !== "policy.evaluate" && name !== "trace.query" && name !== "work_item.get_with_history"
+    (name) =>
+      name !== "policy.evaluate" &&
+      name !== "trace.query" &&
+      name !== "work_item.get_with_history" &&
+      name !== "approval.list_pending" &&
+      name !== "heartbeat.status"
   ),
   ...portfolioToolNames
 ] as const;

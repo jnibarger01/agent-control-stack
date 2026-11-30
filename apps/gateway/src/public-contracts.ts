@@ -403,6 +403,8 @@ export const gatewayMcpInputSchemas = {
   "work_item.get_with_history": z
     .object({ id: z.string().min(1), eventLimit: z.number().int().min(0).max(500).optional() })
     .strict(),
+  "approval.list_pending": z.object({ olderThanMinutes: z.number().int().min(0).optional() }).strict(),
+  "heartbeat.status": z.object({}).strict(),
   open_acs_dashboard: z.object({}),
   get_execution_detail: idSchema,
   "portfolio.get_summary": z.object({}).strict(),
@@ -428,6 +430,8 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
     case "policy.evaluate":
     case "trace.query":
     case "work_item.get_with_history":
+    case "approval.list_pending":
+    case "heartbeat.status":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -455,6 +459,8 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
     case "policy.evaluate":
     case "trace.query":
     case "work_item.get_with_history":
+    case "approval.list_pending":
+    case "heartbeat.status":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -508,6 +514,10 @@ export function mcpToolDescription(name: McpToolName): string {
       return "Query the hash-chained audit event log. Filter by work item, actor, event name, or sequence range. Read-only; no events are created.";
     case "work_item.get_with_history":
       return "Read one work item by id together with its audit event history (transitions, policy decisions, approvals). Read-only.";
+    case "approval.list_pending":
+      return "List work items awaiting approval, sorted by age. Optionally filter to items older than N minutes. Read-only.";
+    case "heartbeat.status":
+      return "List agents whose heartbeat status is OFFLINE, ERROR, or UNKNOWN. These agents should be treated as unavailable. Read-only.";
     case "portfolio.get_summary":
       return "Read the Visualizer GitHub portfolio summary. This never mutates GitHub.";
     case "portfolio.list_repositories":

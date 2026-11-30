@@ -650,6 +650,8 @@ function isMutatingTool(name: McpToolName): boolean {
     "policy.evaluate",
     "trace.query",
     "work_item.get_with_history",
+    "approval.list_pending",
+    "heartbeat.status",
     "open_acs_dashboard",
     "get_execution_detail"
   ].includes(name);
