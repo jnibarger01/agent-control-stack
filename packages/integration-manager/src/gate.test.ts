@@ -119,7 +119,8 @@ describe("evaluateGate", () => {
       );
     expect(autoWarning("docs/guide.md")).toBe(false);
     expect(autoWarning("README.md")).toBe(false);
-    for (const file of ["apps/gateway/src/x.ts", "packages/a/README.md", "docs/keys.md", "vendor/x.js"]) {
+    expect(autoWarning("packages/a/README.md")).toBe(false);
+    for (const file of ["apps/gateway/src/x.ts", "apps/gateway/README.md", "docs/keys.md", "vendor/x.js"]) {
       expect(autoWarning(file), file).toBe(true);
       expect(evaluateGate(pr({ number: 1, changedFiles: [file] }), DEFAULT_GATE_POLICY).status, file).toBe("eligible");
     }

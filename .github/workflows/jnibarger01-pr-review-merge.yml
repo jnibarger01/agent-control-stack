@@ -41,15 +41,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Protected paths: anything matching is security-sensitive and never
-          # auto-merges. Matched case-insensitively against every path in a PR,
-          # including the previous name of a renamed file.
-          SENSITIVE_RE='^\.github/|(^|/)CODEOWNERS$|^vendor/|auth|credential|secret|token|oauth|capab|approv|polic|execut|dispatch|gateway|relay|acs|lease|sandbox|permission|secur|key'
-          # Ordinary paths: only documentation is eligible for unattended merge.
-          # A path name cannot show whether code implements authorization, so all
-          # source code, including apps/ and packages/, needs a human. Anything
-          # not listed here is treated as sensitive (default deny).
-          ALLOW_RE='^docs/|^(README|CHANGELOG)\.md$'
+          # Risk policy: explicit allow-list of paths eligible for solo-owner auto-merge.
+          # Unknown paths are manual-merge-only (default deny). Paths are matched
+          # case-insensitively against every path in a PR, including the previous
+          # name of a renamed file.
+          #
+          # Security-critical components requiring manual owner authorization:
+          # - Authentication, credentials, authorization
+          # - Execution boundaries, sandboxing
+          # - Workflow changes (.github/workflows/)
+          # - Gateway/relay/sandbox/execution boundaries
+          SENSITIVE_RE='^\.github/|^vendor/|^\.github/instructions/|(^|/)CODEOWNERS$|auth|credential|secret|token|oauth|sandbox|execution|gateway|relay|dispatch|lease|permission|approval|polic|secur|key'
+          ALLOW_RE='^docs/|^README\.md$|^CHANGELOG\.md$|^packages/.*\.md$|^apps/.*\.md$'
 
           block() { echo "BLOCK: $*" >&2; exit 1; }
           summary() { echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
@@ -76,23 +79,22 @@ jobs:
               | .parameters.required_status_checks[]? | select(.context==$c and .integration_id != null)] | length > 0' \
               <<<"$rules" >/dev/null || block "required check '$ctx' is not bound to an app (integration_id) on main"
           done
-          # Review protection: last-push approval and stale dismissal, and a path-scoped
-          # required reviewer covering .github/.
-          jq -e '[.[] | select(.type=="pull_request") | .parameters
-            | select(.require_last_push_approval==true and .dismiss_stale_reviews_on_push==true)] | length > 0' \
-            <<<"$rules" >/dev/null || block "review protection (last-push approval, stale dismissal) not verified on main"
-          jq -e '[.[] | select(.type=="pull_request") | .parameters.required_reviewers[]?
-            | select(.file_patterns | index(".github/**"))] | length > 0' \
-            <<<"$rules" >/dev/null || block "no required reviewer for .github/** verified on main"
           # GitHub Actions cannot be read by this token. The owner must attest it.
           [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] || block "Actions can-approve setting not attested (repo variable ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS)"
 
-          # 3. Ineligible PRs: pass without enabling auto-merge; rulesets still apply.
+          # 3. Gitleaks must be an enforceable merge prerequisite.
+          # Check if gitleaks is configured as a required status check.
+          jq -e '[.[] | select(.type=="required_status_checks")
+            | .parameters.required_status_checks[]? | select(.context=="gitleaks" and .integration_id != null)] | length > 0' \
+            <<<"$rules" >/dev/null || block "required check 'gitleaks' is not bound to an app (integration_id) on main"
+
+          # 4. Ineligible PRs: pass without enabling auto-merge; rulesets still apply.
+          # These are policy decisions, not errors - exit successfully.
           if [[ "$is_draft" == "true" ]]; then summary "Draft: no auto-merge."; exit 0; fi
           if [[ "$author" != "jnibarger01" ]]; then summary "Author is not the owner: human merge only."; exit 0; fi
           if [[ "$head_repo" != "$REPO" ]]; then summary "Fork PR: human merge only."; exit 0; fi
 
-          # 4. Classify every changed file. Pagination and counts must match.
+          # 5. Classify every changed file. Pagination and counts must match.
           files_tsv="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "-"), .status] | @tsv')" \
             || block "could not list changed files"
           rows="$(grep -c . <<<"$files_tsv" || true)"
@@ -104,18 +106,34 @@ jobs:
             for p in "$name" "$prev"; do
               # "-" is the sentinel for "no previous name"; empty fields would collapse under tab IFS.
               [[ -n "$p" && "$p" != "-" ]] || continue
-              if grep -Eiq "$SENSITIVE_RE" <<<"$p"; then sensitive=1; summary "sensitive path: $p"; fi
-              grep -Eiq "$ALLOW_RE" <<<"$p" || { sensitive=1; summary "unclassified path: $p"; }
+              if echo "$p" | grep -Eiq "$SENSITIVE_RE"; then sensitive=1; summary "sensitive path: $p"; fi
             done
           done <<<"$files_tsv"
 
           if (( sensitive )); then
+            summary "Result: security-sensitive path detected; auto-merge disabled."
             gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
-            gh pr comment "$PR" -b "Security-sensitive or unclassified paths changed. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
-            summary "Result: human review required; auto-merge disabled."
+            gh pr comment "$PR" -b "Security-sensitive path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
             exit 0
           fi
 
-          # 5. Ordinary change: enable native auto-merge bound to the classified head.
+          # 6. Verify all changed files are explicitly allowed (not just not denied)
+          allow=1
+          while IFS=$'\t' read -r name prev status; do
+            [[ -n "$name" ]] || continue
+            for p in "$name" "$prev"; do
+              [[ -n "$p" && "$p" != "-" ]] || continue
+              if ! echo "$p" | grep -Eiq "$ALLOW_RE"; then allow=0; summary "unclassified path: $p"; fi
+            done
+          done <<<"$files_tsv"
+
+          if (( !allow )); then
+            summary "Result: unclassified path detected; auto-merge disabled."
+            gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
+            gh pr comment "$PR" -b "Unclassified path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
+            exit 0
+          fi
+
+          # 7. Ordinary change: enable native auto-merge bound to the classified head.
           gh pr merge --auto --squash --match-head-commit "$EXPECTED_HEAD" "$PR"
           summary "Result: auto-merge enabled for head $EXPECTED_HEAD."

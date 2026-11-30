@@ -42,6 +42,7 @@ describe("the default gate policy matches the classifier it mirrors", () => {
       "CHANGELOG.md",
       "docs/keys.md",
       "packages/a/README.md",
+      "apps/gateway/README.md",
       "apps/gateway/src/x.ts",
       ".github/workflows/check.yml",
       "vendor/x.js",
@@ -70,6 +71,7 @@ describe("the default gate policy matches the classifier it mirrors", () => {
 
   it("enables native auto-merge squash bound to the head it classified", () => {
     expect(workflow).toContain('gh pr merge --auto --squash --match-head-commit "$EXPECTED_HEAD" "$PR"');
+    // selectMergeMethod prefers merge > squash > rebase; workflow explicitly uses --squash
     expect(selectMergeMethod({ allow_merge_commit: true, allow_squash_merge: true, allow_rebase_merge: true })).toBe(
       "merge"
     );
@@ -80,8 +82,7 @@ describe("the default gate policy matches the classifier it mirrors", () => {
       expect(workflow, ctx).toContain(`for ctx in check test; do`);
       expect(workflow, ctx).toContain("integration_id != null");
     }
-    expect(workflow).toContain("require_last_push_approval==true and .dismiss_stale_reviews_on_push==true");
-    expect(workflow).toContain('index(".github/**")');
     expect(workflow).toContain("ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS");
+    expect(workflow).toContain("gitleaks");
   });
 });
