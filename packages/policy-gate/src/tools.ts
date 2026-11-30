@@ -130,7 +130,7 @@ const capabilityGrantInputSchema = z
       z.object({
         name: z.string().min(1),
         description: z.string().optional(),
-        inputSchema: z.record(z.unknown()).optional()
+        inputSchema: z.record(z.string(), z.unknown()).optional()
       })
     ),
     actorId: z.string().min(1)
@@ -157,7 +157,7 @@ const traceEmitInputSchema = z
     reason: z.string().optional(),
     outputBytes: z.number().int().nonnegative().optional(),
     exitCode: z.number().int().nullable().optional(),
-    attributes: z.record(z.union([z.string(), z.number(), z.boolean()])).optional()
+    attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
   })
   .strict();
 const unblockInputSchema = idInputSchema.extend({ actor: z.string().min(1) });

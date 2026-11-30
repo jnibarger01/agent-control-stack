@@ -480,7 +480,7 @@ export const gatewayMcpInputSchemas = {
       reason: z.string().optional(),
       outputBytes: z.number().int().nonnegative().optional(),
       exitCode: z.number().int().nullable().optional(),
-      attributes: z.record(z.union([z.string(), z.number(), z.boolean()])).optional()
+      attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
     })
     .strict(),
   open_acs_dashboard: z.object({}),
