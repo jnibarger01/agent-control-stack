@@ -308,20 +308,46 @@ export class EncryptedFileStore implements SecretStore {
     return path.join(this.secretsDir, `${hash}.enc`);
   }
 
+  /**
+   * The key sits beside the encrypted files it protects, under the persistent state directory. It must not live in
+   * XDG_RUNTIME_DIR: that directory is cleared at logout and reboot while the encrypted files survive, and it may be
+   * set in one process and not another, which would make the same state directory unreadable.
+   */
   private headlessKeyPath(): string {
-    const xdgRuntime = this.env.XDG_RUNTIME_DIR?.trim();
-    if (xdgRuntime) {
-      try {
-        const st = fs.lstatSync(xdgRuntime);
-        if (!st.isSymbolicLink() && st.isDirectory() && (st.mode & 0o077) === 0) {
-          const stateHash = crypto.createHash('sha256').update(path.resolve(this.stateDir)).digest('hex').slice(0, 12);
-          return path.join(xdgRuntime, 'jace-commander', `keystore-${stateHash}.key`);
-        }
-      } catch {
-        // fall through to stateDir/keystore
-      }
-    }
     return path.join(this.stateDir, 'keystore', 'master.key');
+  }
+
+  /** Where earlier builds put the key when XDG_RUNTIME_DIR was private; read once and moved to headlessKeyPath(). */
+  private legacyRuntimeKeyPath(): string | undefined {
+    const xdgRuntime = this.env.XDG_RUNTIME_DIR?.trim();
+    if (!xdgRuntime) return undefined;
+    try {
+      const st = fs.lstatSync(xdgRuntime);
+      if (st.isSymbolicLink() || !st.isDirectory() || (st.mode & 0o077) !== 0) return undefined;
+    } catch {
+      return undefined;
+    }
+    const stateHash = crypto.createHash('sha256').update(path.resolve(this.stateDir)).digest('hex').slice(0, 12);
+    return path.join(xdgRuntime, 'jace-commander', `keystore-${stateHash}.key`);
+  }
+
+  /**
+   * Publish a key only if none exists yet, so two processes that start together agree on one key: the loser of the
+   * link race discards its key and reads the winner's.
+   */
+  private publishKeyOnce(keyPath: string, key: Buffer): Buffer {
+    ensurePrivateDir(path.dirname(keyPath));
+    const tmp = `${keyPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, key.toString('base64'), { mode: 0o600, flag: 'wx' });
+    try {
+      fs.linkSync(tmp, keyPath);
+      return key;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      return readKeyMaterialFromFile(keyPath);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
   }
 
   private resolveKek(createIfMissing: boolean, kdfHint?: 'scrypt' | 'keyfile', saltB64?: string): { kek: Buffer; kdf: 'scrypt' | 'keyfile'; salt?: string } {
@@ -340,14 +366,14 @@ export class EncryptedFileStore implements SecretStore {
     if (fs.existsSync(keyPath)) {
       return { kek: readKeyMaterialFromFile(keyPath), kdf: 'keyfile' };
     }
+    const legacy = this.legacyRuntimeKeyPath();
+    if (legacy && fs.existsSync(legacy)) {
+      return { kek: this.publishKeyOnce(keyPath, readKeyMaterialFromFile(legacy)), kdf: 'keyfile' };
+    }
     if (!createIfMissing) {
       throw new Error('headless keystore key is missing');
     }
-    const keyDir = path.dirname(keyPath);
-    ensurePrivateDir(keyDir);
-    const key = crypto.randomBytes(32);
-    writePrivateFileAtomic(keyPath, key.toString('base64'));
-    return { kek: key, kdf: 'keyfile' };
+    return { kek: this.publishKeyOnce(keyPath, crypto.randomBytes(32)), kdf: 'keyfile' };
   }
 
   async get(key: string): Promise<string | undefined> {

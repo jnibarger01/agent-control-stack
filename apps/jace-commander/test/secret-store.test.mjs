@@ -77,6 +77,50 @@ await test('EncryptedFileStore rejects symlinks and loose permissions on JC_KEYR
   await assert.rejects(() => symStore.get('k'), /symlink/i);
 });
 
+await test('EncryptedFileStore keeps its key in the state directory even when XDG_RUNTIME_DIR is private', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-runtime-store-'));
+  const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-runtime-dir-'));
+  fs.chmodSync(runtime, 0o700);
+  await new EncryptedFileStore({ stateDir: dir, env: { XDG_RUNTIME_DIR: runtime } }).set('k', 'v');
+  assert.equal(fs.existsSync(path.join(dir, 'keystore', 'master.key')), true);
+  assert.equal(fs.existsSync(path.join(runtime, 'jace-commander')), false, 'nothing written to the runtime dir');
+  // A reboot clears the runtime dir, and another process may not have XDG_RUNTIME_DIR at all.
+  fs.rmSync(runtime, { recursive: true, force: true });
+  assert.equal(await new EncryptedFileStore({ stateDir: dir, env: {} }).get('k'), 'v');
+});
+
+await test('EncryptedFileStore moves a key left in the runtime dir by earlier builds into the state directory', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-legacy-store-'));
+  const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-legacy-runtime-'));
+  fs.chmodSync(runtime, 0o700);
+  const { createHash } = await import('node:crypto');
+  const stateHash = createHash('sha256').update(path.resolve(dir)).digest('hex').slice(0, 12);
+  const legacyDir = path.join(runtime, 'jace-commander');
+  fs.mkdirSync(legacyDir, { mode: 0o700 });
+  const legacyKey = Buffer.alloc(32, 9).toString('base64');
+  fs.writeFileSync(path.join(legacyDir, `keystore-${stateHash}.key`), legacyKey, { mode: 0o600 });
+  await new EncryptedFileStore({ stateDir: dir, env: { XDG_RUNTIME_DIR: runtime } }).set('k', 'v');
+  assert.equal(fs.readFileSync(path.join(dir, 'keystore', 'master.key'), 'utf8').trim(), legacyKey);
+  fs.rmSync(runtime, { recursive: true, force: true });
+  assert.equal(await new EncryptedFileStore({ stateDir: dir, env: {} }).get('k'), 'v');
+});
+
+await test('EncryptedFileStore: processes that create the key at the same time agree on one key', async () => {
+  const { spawn } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-race-store-'));
+  const moduleUrl = new URL('../dist/secret-store.js', import.meta.url).href;
+  const writers = Array.from({ length: 6 }, (_, i) => new Promise((resolve, reject) => {
+    const code = `const { EncryptedFileStore } = await import(${JSON.stringify(moduleUrl)});
+      await new EncryptedFileStore({ stateDir: ${JSON.stringify(dir)}, env: {} }).set('k${i}', 'v${i}');`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'inherit' });
+    child.on('exit', (status) => (status === 0 ? resolve() : reject(new Error(`writer ${i} exited ${status}`))));
+  }));
+  await Promise.all(writers);
+  const reader = new EncryptedFileStore({ stateDir: dir, env: {} });
+  for (let i = 0; i < 6; i += 1) assert.equal(await reader.get(`k${i}`), `v${i}`);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'keystore')), ['master.key'], 'no temp files left behind');
+});
+
 await test('SecretServiceStore uses secret-tool and passes secret via stdin (never argv)', async () => {
   const db = new Map();
   const calls = [];
