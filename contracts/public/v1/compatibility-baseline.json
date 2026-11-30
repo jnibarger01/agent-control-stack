@@ -1,5 +1,121 @@
 {
   "operations": {
+    "POST /work-items/{id}/authority-grants": {
+      "required": [
+        "definition",
+        "expectedSubjectInputHash",
+        "reason",
+        "requestId"
+      ],
+      "properties": [
+        "definition",
+        "expectedSubjectInputHash",
+        "reason",
+        "requestId"
+      ],
+      "propertyTypes": {
+        "requestId": "\"string\"",
+        "expectedSubjectInputHash": "\"string\"",
+        "definition": "\"object\"",
+        "reason": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "GET /work-items/{id}/authority-grants/{grantId}": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /work-items/{id}/authority-grants/{grantId}/revoke": {
+      "required": [
+        "reason"
+      ],
+      "properties": [
+        "reason"
+      ],
+      "propertyTypes": {
+        "reason": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "POST /work-items/{id}/change-sets/authorize": {
+      "required": [
+        "expectedManifestHash",
+        "grantId"
+      ],
+      "properties": [
+        "expectedManifestHash",
+        "grantId"
+      ],
+      "propertyTypes": {
+        "grantId": "\"string\"",
+        "expectedManifestHash": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "GET /work-items/{id}/change-set-authorizations/{authorizationId}": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /work-items/{id}/change-sets/operations/{operationId}/permit": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /work-items/{id}/change-sets/approve": {
+      "required": [
+        "expectedManifestHash",
+        "reason",
+        "requestId"
+      ],
+      "properties": [
+        "expectedManifestHash",
+        "expiresAt",
+        "reason",
+        "requestId"
+      ],
+      "propertyTypes": {
+        "expectedManifestHash": "\"string\"",
+        "requestId": "\"string\"",
+        "reason": "\"string\"",
+        "expiresAt": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "GET /work-items/{id}/change-set-approvals/{approvalId}": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /work-items/{id}/change-set-approvals/{approvalId}/revoke": {
+      "required": [
+        "reason"
+      ],
+      "properties": [
+        "reason"
+      ],
+      "propertyTypes": {
+        "reason": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "POST /work-items/{id}/change-sets/policy": {
+      "required": [
+        "expectedManifestHash"
+      ],
+      "properties": [
+        "expectedManifestHash"
+      ],
+      "propertyTypes": {
+        "expectedManifestHash": "\"string\""
+      },
+      "propertyEnums": {}
+    },
     "GET /livez": {
       "required": [],
       "properties": [],
@@ -17,6 +133,37 @@
       "properties": [],
       "propertyTypes": {},
       "propertyEnums": {}
+    },
+    "GET /authority": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "GET /execution-mode": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /execution-mode": {
+      "required": [
+        "mode"
+      ],
+      "properties": [
+        "mode",
+        "reason"
+      ],
+      "propertyTypes": {
+        "mode": "\"string\"",
+        "reason": "\"string\""
+      },
+      "propertyEnums": {
+        "mode": [
+          "admin",
+          "strict"
+        ]
+      }
     },
     "POST /session/login": {
       "required": [
@@ -205,6 +352,7 @@
         "operation",
         "paths",
         "requester",
+        "requesterSubject",
         "risk",
         "workItemId",
         "write"
@@ -214,6 +362,7 @@
         "actor": "\"string\"",
         "operation": "\"string\"",
         "requester": "\"string\"",
+        "requesterSubject": "\"string\"",
         "risk": "\"string\"",
         "action": "\"object\"",
         "cwd": "\"string\"",
@@ -272,6 +421,154 @@
       "required": [],
       "properties": [],
       "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /work-items/{id}/change-sets": {
+      "required": [
+        "definition",
+        "expectedHeadHash",
+        "submissionId"
+      ],
+      "properties": [
+        "definition",
+        "expectedHeadHash",
+        "submissionId"
+      ],
+      "propertyTypes": {
+        "definition": "\"object\"",
+        "expectedHeadHash": "null",
+        "submissionId": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "GET /work-items/{id}/change-sets": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "GET /work-items/{id}/change-sets/progress": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "GET /work-items/{id}/mission-trace": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "GET /work-items/{id}/change-set-review": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /work-items/{id}/change-set-review": {
+      "required": [
+        "attemptId",
+        "evidenceManifestHash",
+        "reason",
+        "verdict"
+      ],
+      "properties": [
+        "attemptId",
+        "evidenceManifestHash",
+        "reason",
+        "verdict"
+      ],
+      "propertyTypes": {
+        "attemptId": "\"string\"",
+        "evidenceManifestHash": "\"string\"",
+        "verdict": "\"string\"",
+        "reason": "\"string\""
+      },
+      "propertyEnums": {
+        "verdict": [
+          "BLOCK",
+          "NEEDS_CHANGES",
+          "PASS",
+          "UNKNOWN"
+        ]
+      }
+    },
+    "POST /work-items/{id}/change-sets/complete": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /coding-missions": {
+      "required": [
+        "baseRef",
+        "baseSha",
+        "missionId",
+        "repository",
+        "summary"
+      ],
+      "properties": [
+        "baseRef",
+        "baseSha",
+        "missionId",
+        "repository",
+        "summary"
+      ],
+      "propertyTypes": {
+        "missionId": "\"string\"",
+        "repository": "\"string\"",
+        "baseRef": "\"string\"",
+        "baseSha": "\"string\"",
+        "summary": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "GET /coding-missions": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "GET /coding-missions/{id}": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /coding-missions/{id}/authority": {
+      "required": [
+        "grantId"
+      ],
+      "properties": [
+        "grantId"
+      ],
+      "propertyTypes": {
+        "grantId": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "GET /coding-missions/{id}/authority-graph": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "GET /coding-missions/{id}/flight-record": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /coding-missions/{id}/approve": {
+      "required": [
+        "expectedChangeSetHash"
+      ],
+      "properties": [
+        "expectedChangeSetHash"
+      ],
+      "propertyTypes": {
+        "expectedChangeSetHash": "\"string\""
+      },
       "propertyEnums": {}
     },
     "POST /work-items/{id}/approve": {
@@ -541,6 +838,294 @@
           "UNKNOWN"
         ]
       }
+    },
+    "GET /api/mcp-clients": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /api/mcp-clients/label": {
+      "required": [
+        "clientId",
+        "kind",
+        "label"
+      ],
+      "properties": [
+        "clientId",
+        "kind",
+        "label",
+        "note"
+      ],
+      "propertyTypes": {
+        "clientId": "\"string\"",
+        "kind": "\"string\"",
+        "label": "\"string\"",
+        "note": "\"string\""
+      },
+      "propertyEnums": {
+        "kind": [
+          "chatgpt",
+          "claude",
+          "gemini",
+          "grok",
+          "muse",
+          "other"
+        ]
+      }
+    },
+    "POST /api/mcp-clients/label/clear": {
+      "required": [
+        "clientId"
+      ],
+      "properties": [
+        "clientId"
+      ],
+      "propertyTypes": {
+        "clientId": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "POST /mcp-clients/observe": {
+      "required": [
+        "clientId",
+        "lane",
+        "method",
+        "subject"
+      ],
+      "properties": [
+        "claims",
+        "clientId",
+        "lane",
+        "method",
+        "subject"
+      ],
+      "propertyTypes": {
+        "lane": "\"string\"",
+        "clientId": "\"string\"",
+        "subject": "\"string\"",
+        "method": "\"string\"",
+        "claims": "\"object\""
+      },
+      "propertyEnums": {
+        "lane": [
+          "dc",
+          "jc"
+        ],
+        "method": [
+          "initialize",
+          "tools/list"
+        ]
+      }
+    },
+    "POST /mcp-clients/auth-event": {
+      "required": [
+        "clientId",
+        "kind",
+        "lane"
+      ],
+      "properties": [
+        "clientId",
+        "family",
+        "kind",
+        "lane",
+        "observedAt",
+        "reason",
+        "refreshExpiresAt",
+        "subject"
+      ],
+      "propertyTypes": {
+        "lane": "\"string\"",
+        "clientId": "\"string\"",
+        "subject": "\"string\"",
+        "kind": "\"string\"",
+        "reason": "\"string\"",
+        "refreshExpiresAt": "\"string\"",
+        "observedAt": "\"string\"",
+        "family": "\"string\""
+      },
+      "propertyEnums": {
+        "lane": [
+          "dc",
+          "jc"
+        ],
+        "kind": [
+          "granted",
+          "refresh_failed",
+          "refreshed",
+          "revoked",
+          "token_rejected"
+        ],
+        "reason": [
+          "access_token_expired",
+          "insufficient_scope",
+          "invalid_client",
+          "refresh_expired",
+          "refresh_rejected",
+          "refresh_reused",
+          "revoked",
+          "temporarily_unavailable"
+        ]
+      }
+    },
+    "GET /api/mission-dispatch": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /api/mission-dispatch": {
+      "required": [
+        "approvalId",
+        "confirmationHash",
+        "expectedManifestHash",
+        "missionId"
+      ],
+      "properties": [
+        "approvalId",
+        "confirmationHash",
+        "expectedManifestHash",
+        "missionId"
+      ],
+      "propertyTypes": {
+        "missionId": "\"string\"",
+        "expectedManifestHash": "\"string\"",
+        "approvalId": "\"string\"",
+        "confirmationHash": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "POST /api/mission-dispatch/preview": {
+      "required": [
+        "approvalId",
+        "expectedManifestHash",
+        "missionId"
+      ],
+      "properties": [
+        "approvalId",
+        "expectedManifestHash",
+        "missionId"
+      ],
+      "propertyTypes": {
+        "missionId": "\"string\"",
+        "expectedManifestHash": "\"string\"",
+        "approvalId": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "GET /api/agent-clis": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /api/agent-clis/sync": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /api/agent-clis/{id}/test": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /api/agent-runs/preview": {
+      "required": [
+        "agentId",
+        "mode",
+        "prompt",
+        "repo"
+      ],
+      "properties": [
+        "agentId",
+        "mode",
+        "prompt",
+        "repo",
+        "timeoutSec"
+      ],
+      "propertyTypes": {
+        "agentId": "\"string\"",
+        "prompt": "\"string\"",
+        "repo": "\"string\"",
+        "mode": "\"string\"",
+        "timeoutSec": "\"integer\""
+      },
+      "propertyEnums": {
+        "mode": [
+          "edit",
+          "read-only"
+        ]
+      }
+    },
+    "POST /api/agent-runs": {
+      "required": [
+        "agentId",
+        "confirmationHash",
+        "mode",
+        "prompt",
+        "repo"
+      ],
+      "properties": [
+        "agentId",
+        "confirmationHash",
+        "mode",
+        "prompt",
+        "repo",
+        "timeoutSec"
+      ],
+      "propertyTypes": {
+        "agentId": "\"string\"",
+        "prompt": "\"string\"",
+        "repo": "\"string\"",
+        "mode": "\"string\"",
+        "timeoutSec": "\"integer\"",
+        "confirmationHash": "\"string\""
+      },
+      "propertyEnums": {
+        "mode": [
+          "edit",
+          "read-only"
+        ]
+      }
+    },
+    "GET /api/agent-runs": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "GET /api/agent-runs/{id}": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "POST /api/agent-runs/{id}/review": {
+      "required": [
+        "decision"
+      ],
+      "properties": [
+        "decision",
+        "note"
+      ],
+      "propertyTypes": {
+        "decision": "\"string\"",
+        "note": "\"string\""
+      },
+      "propertyEnums": {
+        "decision": [
+          "accept",
+          "reject"
+        ]
+      }
+    },
+    "POST /api/agent-runs/{id}/cancel": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
     },
     "GET /api/agents/{id}": {
       "required": [],
@@ -815,6 +1400,7 @@
         "operation",
         "paths",
         "requester",
+        "requesterSubject",
         "risk",
         "workItemId",
         "write"
@@ -824,6 +1410,7 @@
         "actor": "\"string\"",
         "operation": "\"string\"",
         "requester": "\"string\"",
+        "requesterSubject": "\"string\"",
         "risk": "\"string\"",
         "action": "\"object\"",
         "cwd": "\"string\"",
@@ -845,6 +1432,373 @@
           "high",
           "low",
           "medium"
+        ]
+      }
+    },
+    "policy.evaluate": {
+      "required": [
+        "dry_run",
+        "intent",
+        "requester",
+        "title"
+      ],
+      "properties": [
+        "dry_run",
+        "intent",
+        "metadata",
+        "requestedActions",
+        "requester",
+        "requesterSubject",
+        "risk",
+        "status",
+        "target",
+        "title"
+      ],
+      "propertyTypes": {
+        "title": "\"string\"",
+        "requester": "\"string\"",
+        "requesterSubject": "\"string\"",
+        "status": "\"string\"",
+        "intent": "\"string\"",
+        "target": "\"object\"",
+        "requestedActions": "\"array\"",
+        "risk": "\"string\"",
+        "metadata": "\"object\"",
+        "dry_run": "\"boolean\""
+      },
+      "propertyEnums": {
+        "requester": [
+          "agent",
+          "system",
+          "user"
+        ],
+        "status": [
+          "draft",
+          "pending_policy"
+        ],
+        "risk": [
+          "critical",
+          "high",
+          "low",
+          "medium"
+        ]
+      }
+    },
+    "trace.query": {
+      "required": [],
+      "properties": [
+        "afterSequence",
+        "agentId",
+        "beforeSequence",
+        "limit",
+        "name",
+        "workItemId"
+      ],
+      "propertyTypes": {
+        "workItemId": "\"string\"",
+        "agentId": "\"string\"",
+        "name": "\"string\"",
+        "afterSequence": "\"integer\"",
+        "beforeSequence": "\"integer\"",
+        "limit": "\"integer\""
+      },
+      "propertyEnums": {}
+    },
+    "work_item.get_with_history": {
+      "required": [
+        "id"
+      ],
+      "properties": [
+        "eventLimit",
+        "id"
+      ],
+      "propertyTypes": {
+        "id": "\"string\"",
+        "eventLimit": "\"integer\""
+      },
+      "propertyEnums": {}
+    },
+    "approval.list_pending": {
+      "required": [],
+      "properties": [
+        "olderThanMinutes"
+      ],
+      "propertyTypes": {
+        "olderThanMinutes": "\"integer\""
+      },
+      "propertyEnums": {}
+    },
+    "heartbeat.status": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "envelope.validate": {
+      "required": [
+        "intent",
+        "requester",
+        "title"
+      ],
+      "properties": [
+        "intent",
+        "metadata",
+        "requestedActions",
+        "requester",
+        "requesterSubject",
+        "risk",
+        "status",
+        "target",
+        "title"
+      ],
+      "propertyTypes": {
+        "title": "\"string\"",
+        "requester": "\"string\"",
+        "requesterSubject": "\"string\"",
+        "status": "\"string\"",
+        "intent": "\"string\"",
+        "target": "\"object\"",
+        "requestedActions": "\"array\"",
+        "risk": "\"string\"",
+        "metadata": "\"object\""
+      },
+      "propertyEnums": {
+        "requester": [
+          "agent",
+          "system",
+          "user"
+        ],
+        "status": [
+          "draft",
+          "pending_policy"
+        ],
+        "risk": [
+          "critical",
+          "high",
+          "low",
+          "medium"
+        ]
+      }
+    },
+    "envelope.diff": {
+      "required": [
+        "expectedHash",
+        "id"
+      ],
+      "properties": [
+        "expectedHash",
+        "id"
+      ],
+      "propertyTypes": {
+        "id": "\"string\"",
+        "expectedHash": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "audit.export": {
+      "required": [],
+      "properties": [
+        "verify"
+      ],
+      "propertyTypes": {
+        "verify": "\"boolean\""
+      },
+      "propertyEnums": {}
+    },
+    "redaction.scan": {
+      "required": [
+        "text"
+      ],
+      "properties": [
+        "context",
+        "text"
+      ],
+      "propertyTypes": {
+        "text": "\"string\"",
+        "context": "\"object\""
+      },
+      "propertyEnums": {}
+    },
+    "receipt.verify": {
+      "required": [],
+      "properties": [],
+      "propertyTypes": {},
+      "propertyEnums": {}
+    },
+    "work_item.claim": {
+      "required": [
+        "expectedActionHash",
+        "id",
+        "workerId"
+      ],
+      "properties": [
+        "expectedActionHash",
+        "id",
+        "leaseMs",
+        "workerId"
+      ],
+      "propertyTypes": {
+        "id": "\"string\"",
+        "workerId": "\"string\"",
+        "expectedActionHash": "\"string\"",
+        "leaseMs": "\"integer\""
+      },
+      "propertyEnums": {}
+    },
+    "work_item.release": {
+      "required": [
+        "id",
+        "leaseToken",
+        "workerId"
+      ],
+      "properties": [
+        "id",
+        "leaseToken",
+        "workerId"
+      ],
+      "propertyTypes": {
+        "id": "\"string\"",
+        "workerId": "\"string\"",
+        "leaseToken": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "actor.register": {
+      "required": [
+        "actorType",
+        "displayName",
+        "id"
+      ],
+      "properties": [
+        "actorType",
+        "displayName",
+        "externalRef",
+        "id",
+        "registeredByActorId"
+      ],
+      "propertyTypes": {
+        "id": "\"string\"",
+        "actorType": "\"string\"",
+        "displayName": "\"string\"",
+        "externalRef": "\"string\"",
+        "registeredByActorId": "\"string\""
+      },
+      "propertyEnums": {
+        "actorType": [
+          "AGENT",
+          "HUMAN",
+          "SERVICE",
+          "SYSTEM"
+        ]
+      }
+    },
+    "actor.revoke": {
+      "required": [
+        "actorId",
+        "id"
+      ],
+      "properties": [
+        "actorId",
+        "id"
+      ],
+      "propertyTypes": {
+        "id": "\"string\"",
+        "actorId": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "capability.grant": {
+      "required": [
+        "actorId",
+        "agentId",
+        "capabilities"
+      ],
+      "properties": [
+        "actorId",
+        "agentId",
+        "capabilities"
+      ],
+      "propertyTypes": {
+        "agentId": "\"string\"",
+        "capabilities": "\"array\"",
+        "actorId": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "capability.revoke": {
+      "required": [
+        "actorId",
+        "agentId",
+        "capabilityNames"
+      ],
+      "properties": [
+        "actorId",
+        "agentId",
+        "capabilityNames"
+      ],
+      "propertyTypes": {
+        "agentId": "\"string\"",
+        "capabilityNames": "\"array\"",
+        "actorId": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "trace.emit": {
+      "required": [
+        "actor",
+        "agentId",
+        "name"
+      ],
+      "properties": [
+        "actor",
+        "agentId",
+        "attributes",
+        "exitCode",
+        "name",
+        "outcome",
+        "outputBytes",
+        "reason",
+        "requestHash",
+        "requestId",
+        "scope",
+        "target",
+        "workItemId"
+      ],
+      "propertyTypes": {
+        "name": "\"string\"",
+        "workItemId": "\"string\"",
+        "actor": "\"string\"",
+        "agentId": "\"string\"",
+        "requestId": "\"string\"",
+        "requestHash": "\"string\"",
+        "scope": "\"string\"",
+        "target": "\"string\"",
+        "outcome": "\"string\"",
+        "reason": "\"string\"",
+        "outputBytes": "\"integer\"",
+        "exitCode": "null",
+        "attributes": "\"object\""
+      },
+      "propertyEnums": {}
+    },
+    "consult_advisor": {
+      "required": [
+        "checkpoint",
+        "subject"
+      ],
+      "properties": [
+        "checkpoint",
+        "subject"
+      ],
+      "propertyTypes": {
+        "checkpoint": "\"string\"",
+        "subject": "null"
+      },
+      "propertyEnums": {
+        "checkpoint": [
+          "before_approach",
+          "before_completion",
+          "recurring_failure"
         ]
       }
     },
@@ -988,6 +1942,30 @@
           "readonly"
         ]
       }
+    },
+    "kill_switch.engage": {
+      "required": [
+        "reason"
+      ],
+      "properties": [
+        "reason"
+      ],
+      "propertyTypes": {
+        "reason": "\"string\""
+      },
+      "propertyEnums": {}
+    },
+    "kill_switch.release": {
+      "required": [
+        "reason"
+      ],
+      "properties": [
+        "reason"
+      ],
+      "propertyTypes": {
+        "reason": "\"string\""
+      },
+      "propertyEnums": {}
     }
   }
 }
