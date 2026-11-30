@@ -73,10 +73,15 @@ export function isJcHerdrToolName(name: string): name is JcHerdrToolName {
   return (JC_HERDR_TOOL_NAMES as readonly string[]).includes(name);
 }
 
-/** The first rule a Herdr argument set breaks: the field ("" for the whole set) and why. */
+/**
+ * The first rule a Herdr argument set breaks: the field ("" for the whole set)
+ * and why. `unknownKeys` is set, with every key not in the tool's contract,
+ * when that is the rule broken.
+ */
 export interface JcHerdrArgumentIssue {
   path: string;
   message: string;
+  unknownKeys?: string[];
 }
 
 function issue(path: string, message: string): JcHerdrArgumentIssue {
@@ -84,8 +89,9 @@ function issue(path: string, message: string): JcHerdrArgumentIssue {
 }
 
 function unknownKey(args: Args, allowed: readonly string[]): JcHerdrArgumentIssue | undefined {
-  const extra = Object.keys(args).find((key) => !allowed.includes(key));
-  return extra === undefined ? undefined : issue(extra, "unrecognized argument");
+  const extra = Object.keys(args).filter((key) => !allowed.includes(key));
+  if (extra.length === 0) return undefined;
+  return { path: "", message: `unrecognized arguments: ${extra.join(", ")}`, unknownKeys: extra };
 }
 
 function checkOptionalBoolean(args: Args, key: string): JcHerdrArgumentIssue | undefined {

@@ -38,7 +38,13 @@ function herdrSchema(name: JcHerdrToolName): z.ZodType<Record<string, unknown>> 
   // that broke them so ACS rejects with a usable message.
   return z.custom<Record<string, unknown>>().superRefine((value, ctx) => {
     const found = jcHerdrArgumentsIssue(name, value);
-    if (found) ctx.addIssue({ code: "custom", path: found.path ? [found.path] : [], message: found.message });
+    if (!found) return;
+    if (found.unknownKeys) {
+      // Same issue shape z.strictObject reports, so unknown keys read as rejected, never stripped.
+      ctx.addIssue({ code: "unrecognized_keys", keys: found.unknownKeys, input: value, message: found.message });
+    } else {
+      ctx.addIssue({ code: "custom", path: found.path ? [found.path] : [], message: found.message });
+    }
   });
 }
 const WAIT_MS = z.number().int().min(0).max(60_000);
