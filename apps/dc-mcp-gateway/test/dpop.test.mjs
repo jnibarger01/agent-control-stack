@@ -88,7 +88,7 @@ test('RFC 7638 thumbprint + EdDSA and ES256 DPoP proofs verify and persist jti a
   const edJkt = computeJwkThumbprint(ed.jwk);
   assert.match(edJkt, /^[A-Za-z0-9_-]{43}$/);
 
-  const accessToken = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJqYWNlbiJ9.sig';
+  const accessToken = 'sample';
   const ath = b64u(crypto.createHash('sha256').update(accessToken, 'ascii').digest());
   const jti1 = crypto.randomBytes(16).toString('base64url');
   const proof1 = signProof({

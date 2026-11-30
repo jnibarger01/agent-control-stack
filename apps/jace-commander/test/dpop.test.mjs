@@ -42,7 +42,7 @@ await test('normalizeHtu strips query and fragment while preserving origin and p
 
 await test('createDpopProof produces verifiable RFC 9449 EdDSA compact JWS with jti>=128b, htm, htu, ath, nonce', () => {
   const kp = generateDpopKeyPair();
-  const accessToken = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig';
+  const accessToken = 'sample';
   const proof1 = createDpopProof({
     privateKey: kp.privateKey,
     publicJwk: kp.publicJwk,
