@@ -113,7 +113,8 @@ const frozenRequiredToolNames = [
       name !== "actor.register" &&
       name !== "actor.revoke" &&
       name !== "capability.grant" &&
-      name !== "capability.revoke"
+      name !== "capability.revoke" &&
+      name !== "trace.emit"
   ),
   ...portfolioToolNames
 ] as const;

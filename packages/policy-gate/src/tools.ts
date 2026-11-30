@@ -60,7 +60,8 @@ export const workItemToolNames = [
   "actor.register",
   "actor.revoke",
   "capability.grant",
-  "capability.revoke"
+  "capability.revoke",
+  "trace.emit"
 ] as const;
 
 // Note: claim_next_approved_work_item and claim_approved_work_item_by_id are
@@ -140,6 +141,23 @@ const capabilityRevokeInputSchema = z
     agentId: z.string().min(1),
     capabilityNames: z.array(z.string().min(1)),
     actorId: z.string().min(1)
+  })
+  .strict();
+const traceEmitInputSchema = z
+  .object({
+    name: z.string().min(1).max(128),
+    workItemId: z.string().optional(),
+    actor: z.string().min(1),
+    agentId: z.string().min(1),
+    requestId: z.string().optional(),
+    requestHash: z.string().optional(),
+    scope: z.string().optional(),
+    target: z.string().optional(),
+    outcome: z.string().optional(),
+    reason: z.string().optional(),
+    outputBytes: z.number().int().nonnegative().optional(),
+    exitCode: z.number().int().nullable().optional(),
+    attributes: z.record(z.union([z.string(), z.number(), z.boolean()])).optional()
   })
   .strict();
 const unblockInputSchema = idInputSchema.extend({ actor: z.string().min(1) });
@@ -945,6 +963,23 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
         parsed.actorId
       );
       return { revoked: parsed.capabilityNames.length, agentId: parsed.agentId };
+    },
+    "trace.emit"(input: unknown): { eventId: string; sequence: number } {
+      const parsed = traceEmitInputSchema.parse(input);
+      const event = store.recordLocalAgentEvent({
+        eventType: "custom" as any,
+        actor: parsed.actor,
+        agentId: parsed.agentId,
+        requestId: parsed.requestId,
+        requestHash: parsed.requestHash,
+        scope: parsed.scope,
+        target: parsed.target,
+        outcome: parsed.outcome,
+        reason: parsed.reason,
+        outputBytes: parsed.outputBytes,
+        exitCode: parsed.exitCode ?? null
+      });
+      return { eventId: event.id, sequence: event.sequence };
     },
     approve_work_item(input: unknown): { decision: PolicyDecision; workItem: WorkItem; approvals: ApprovalGrant[] } {
       return gateApproval(store, policy, input);

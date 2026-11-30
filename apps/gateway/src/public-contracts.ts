@@ -466,6 +466,23 @@ export const gatewayMcpInputSchemas = {
       actorId: z.string().min(1)
     })
     .strict(),
+  "trace.emit": z
+    .object({
+      name: z.string().min(1).max(128),
+      workItemId: z.string().optional(),
+      actor: z.string().min(1),
+      agentId: z.string().min(1),
+      requestId: z.string().optional(),
+      requestHash: z.string().optional(),
+      scope: z.string().optional(),
+      target: z.string().optional(),
+      outcome: z.string().optional(),
+      reason: z.string().optional(),
+      outputBytes: z.number().int().nonnegative().optional(),
+      exitCode: z.number().int().nullable().optional(),
+      attributes: z.record(z.union([z.string(), z.number(), z.boolean()])).optional()
+    })
+    .strict(),
   open_acs_dashboard: z.object({}),
   get_execution_detail: idSchema,
   "portfolio.get_summary": z.object({}).strict(),
@@ -521,6 +538,7 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
     case "actor.revoke":
     case "capability.grant":
     case "capability.revoke":
+    case "trace.emit":
       return ["acs:work:approve"];
   }
 }
@@ -559,6 +577,7 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
     case "actor.revoke":
     case "capability.grant":
     case "capability.revoke":
+    case "trace.emit":
       return { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
     case "cancel_work_item":
     case "reject_work_item":
@@ -633,6 +652,8 @@ export function mcpToolDescription(name: McpToolName): string {
       return "Grant capabilities to a registered agent. Replaces the agent's full capability set. Requires approval scope.";
     case "capability.revoke":
       return "Revoke specific capabilities from a registered agent by name. Requires approval scope.";
+    case "trace.emit":
+      return "Write a custom audit event to the hash-chained log. Accepts arbitrary event fields for tracing and debugging. Requires approval scope.";
     case "portfolio.get_summary":
       return "Read the Visualizer GitHub portfolio summary. This never mutates GitHub.";
     case "portfolio.list_repositories":
