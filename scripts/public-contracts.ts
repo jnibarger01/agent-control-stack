@@ -107,7 +107,13 @@ const frozenRequiredToolNames = [
       name !== "envelope.diff" &&
       name !== "audit.export" &&
       name !== "redaction.scan" &&
-      name !== "receipt.verify"
+      name !== "receipt.verify" &&
+      name !== "work_item.claim" &&
+      name !== "work_item.release" &&
+      name !== "actor.register" &&
+      name !== "actor.revoke" &&
+      name !== "capability.grant" &&
+      name !== "capability.revoke"
   ),
   ...portfolioToolNames
 ] as const;

@@ -416,6 +416,56 @@ export const gatewayMcpInputSchemas = {
   "receipt.verify": z.object({}).strict(),
   "kill_switch.engage": z.object({ reason: z.string().min(1) }).strict(),
   "kill_switch.release": z.object({ reason: z.string().min(1) }).strict(),
+  "work_item.claim": z
+    .object({
+      id: z.string().min(1),
+      workerId: z.string().min(1),
+      expectedActionHash: z.string().min(1),
+      leaseMs: z.number().int().positive().optional()
+    })
+    .strict(),
+  "work_item.release": z
+    .object({
+      id: z.string().min(1),
+      workerId: z.string().min(1),
+      leaseToken: z.string().min(1)
+    })
+    .strict(),
+  "actor.register": z
+    .object({
+      id: z.string().min(1),
+      actorType: z.enum(["HUMAN", "SYSTEM", "AGENT", "SERVICE"]),
+      displayName: z.string().min(1),
+      externalRef: z.string().optional(),
+      registeredByActorId: z.string().optional()
+    })
+    .strict(),
+  "actor.revoke": z
+    .object({
+      id: z.string().min(1),
+      actorId: z.string().min(1)
+    })
+    .strict(),
+  "capability.grant": z
+    .object({
+      agentId: z.string().min(1),
+      capabilities: z.array(
+        z.object({
+          name: z.string().min(1),
+          description: z.string().optional(),
+          inputSchema: z.record(z.string(), z.unknown()).optional()
+        })
+      ),
+      actorId: z.string().min(1)
+    })
+    .strict(),
+  "capability.revoke": z
+    .object({
+      agentId: z.string().min(1),
+      capabilityNames: z.array(z.string().min(1)),
+      actorId: z.string().min(1)
+    })
+    .strict(),
   open_acs_dashboard: z.object({}),
   get_execution_detail: idSchema,
   "portfolio.get_summary": z.object({}).strict(),
@@ -465,6 +515,12 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
       return ["acs:work:approve"];
     case "kill_switch.engage":
     case "kill_switch.release":
+    case "work_item.claim":
+    case "work_item.release":
+    case "actor.register":
+    case "actor.revoke":
+    case "capability.grant":
+    case "capability.revoke":
       return ["acs:work:approve"];
   }
 }
@@ -497,6 +553,12 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
       return { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
     case "kill_switch.engage":
     case "kill_switch.release":
+    case "work_item.claim":
+    case "work_item.release":
+    case "actor.register":
+    case "actor.revoke":
+    case "capability.grant":
+    case "capability.revoke":
       return { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
     case "cancel_work_item":
     case "reject_work_item":
@@ -559,6 +621,18 @@ export function mcpToolDescription(name: McpToolName): string {
       return "Engage the emergency kill switch: halts all dispatch and gateway traffic immediately. Unconditional, fail-closed. Requires approval scope.";
     case "kill_switch.release":
       return "Release the kill switch: resumes normal dispatch and gateway operation. Requires approval scope.";
+    case "work_item.claim":
+      return "Claim an approved work item with a fencing token. Verifies the expected action hash to prevent TOCTOU. Returns lease token and fencing epoch.";
+    case "work_item.release":
+      return "Release a work item claim using the lease token. Returns the work item to pending_policy for re-claiming.";
+    case "actor.register":
+      return "Register a new actor in the registry. Requires approval scope.";
+    case "actor.revoke":
+      return "Revoke an actor by setting its registry agent to OFFLINE. Requires approval scope.";
+    case "capability.grant":
+      return "Grant capabilities to a registered agent. Replaces the agent's full capability set. Requires approval scope.";
+    case "capability.revoke":
+      return "Revoke specific capabilities from a registered agent by name. Requires approval scope.";
     case "portfolio.get_summary":
       return "Read the Visualizer GitHub portfolio summary. This never mutates GitHub.";
     case "portfolio.list_repositories":

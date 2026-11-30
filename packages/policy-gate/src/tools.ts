@@ -54,7 +54,13 @@ export const workItemToolNames = [
   "envelope.diff",
   "audit.export",
   "redaction.scan",
-  "receipt.verify"
+  "receipt.verify",
+  "work_item.claim",
+  "work_item.release",
+  "actor.register",
+  "actor.revoke",
+  "capability.grant",
+  "capability.revoke"
 ] as const;
 
 // Note: claim_next_approved_work_item and claim_approved_work_item_by_id are
@@ -86,6 +92,56 @@ const redactionScanInputSchema = z
   .object({ text: z.string().max(100_000), context: z.record(z.string(), z.unknown()).optional() })
   .strict();
 const receiptVerifyInputSchema = z.object({}).strict();
+const workItemClaimInputSchema = z
+  .object({
+    id: z.string().min(1),
+    workerId: z.string().min(1),
+    expectedActionHash: z.string().min(1),
+    leaseMs: z.number().int().positive().optional()
+  })
+  .strict();
+const workItemReleaseInputSchema = z
+  .object({
+    id: z.string().min(1),
+    workerId: z.string().min(1),
+    leaseToken: z.string().min(1)
+  })
+  .strict();
+const actorRegisterInputSchema = z
+  .object({
+    id: z.string().min(1),
+    actorType: z.enum(["HUMAN", "SYSTEM", "AGENT", "SERVICE"]),
+    displayName: z.string().min(1),
+    externalRef: z.string().optional(),
+    registeredByActorId: z.string().optional()
+  })
+  .strict();
+const actorRevokeInputSchema = z
+  .object({
+    id: z.string().min(1),
+    actorId: z.string().min(1)
+  })
+  .strict();
+const capabilityGrantInputSchema = z
+  .object({
+    agentId: z.string().min(1),
+    capabilities: z.array(
+      z.object({
+        name: z.string().min(1),
+        description: z.string().optional(),
+        inputSchema: z.record(z.unknown()).optional()
+      })
+    ),
+    actorId: z.string().min(1)
+  })
+  .strict();
+const capabilityRevokeInputSchema = z
+  .object({
+    agentId: z.string().min(1),
+    capabilityNames: z.array(z.string().min(1)),
+    actorId: z.string().min(1)
+  })
+  .strict();
 const unblockInputSchema = idInputSchema.extend({ actor: z.string().min(1) });
 const claimInputSchema = z.object({
   workerId: z.string().min(1),
@@ -827,6 +883,68 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
     "receipt.verify"(_input: unknown): AuditChainVerification {
       receiptVerifyInputSchema.parse(_input);
       return store.verifyAuditChain();
+    },
+    "work_item.claim"(input: unknown): ClaimedWorkItem | undefined {
+      const parsed = workItemClaimInputSchema.parse(input);
+      return store.claimApprovedWorkItemById(parsed.id, parsed.expectedActionHash, parsed.workerId, {
+        leaseMs: parsed.leaseMs
+      });
+    },
+    "work_item.release"(input: unknown): { ok: boolean; message: string } {
+      const parsed = workItemReleaseInputSchema.parse(input);
+      const workItem = store.get(parsed.id);
+      if (!workItem) throw new ControlStackError(`work item ${parsed.id} not found`, "NOT_FOUND");
+      // Transition work item back to pending_policy (releases any claim)
+      store.transition(parsed.id, "pending_policy", {
+        actor: parsed.workerId,
+        requestHash: parsed.leaseToken
+      } as any);
+      return { ok: true, message: "Claim released, work item returned to pending_policy" };
+    },
+    "actor.register"(input: unknown): { id: string; actorType: string; displayName: string; createdAt: string } {
+      const parsed = actorRegisterInputSchema.parse(input);
+      const actor = store.registerActor({
+        id: parsed.id,
+        actorType: parsed.actorType,
+        displayName: parsed.displayName,
+        externalRef: parsed.externalRef,
+        registeredByActorId: parsed.registeredByActorId,
+        now: new Date()
+      });
+      return { id: actor.id, actorType: actor.actorType, displayName: actor.displayName, createdAt: actor.createdAt };
+    },
+    "actor.revoke"(input: unknown): { ok: boolean; message: string } {
+      const parsed = actorRevokeInputSchema.parse(input);
+      const agents = store.listRegistryAgents();
+      const agent = agents.find((a) => a.createdByActorId === parsed.id || a.updatedByActorId === parsed.id);
+      if (!agent) return { ok: false, message: "no registry agent found for actor" };
+      store.updateRegistryAgent(agent.id, { status: "OFFLINE", actorId: parsed.actorId, now: new Date() });
+      return { ok: true, message: "actor revoked (agent set to OFFLINE)" };
+    },
+    "capability.grant"(input: unknown): { granted: number; agentId: string } {
+      const parsed = capabilityGrantInputSchema.parse(input);
+      const caps = parsed.capabilities.map((c) => ({
+        name: c.name,
+        description: c.description,
+        inputSchema: c.inputSchema
+      }));
+      store.replaceAgentCapabilities(parsed.agentId, caps, parsed.actorId);
+      return { granted: parsed.capabilities.length, agentId: parsed.agentId };
+    },
+    "capability.revoke"(input: unknown): { revoked: number; agentId: string } {
+      const parsed = capabilityRevokeInputSchema.parse(input);
+      const current = store.listAgentCapabilities(parsed.agentId);
+      const remaining = current.filter((c) => !parsed.capabilityNames.includes(c.name));
+      store.replaceAgentCapabilities(
+        parsed.agentId,
+        remaining.map((c) => ({
+          name: c.name,
+          description: c.description,
+          inputSchema: c.inputSchema
+        })),
+        parsed.actorId
+      );
+      return { revoked: parsed.capabilityNames.length, agentId: parsed.agentId };
     },
     approve_work_item(input: unknown): { decision: PolicyDecision; workItem: WorkItem; approvals: ApprovalGrant[] } {
       return gateApproval(store, policy, input);
