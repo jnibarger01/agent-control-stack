@@ -12,7 +12,8 @@ const SECRETS = {
   numeric: ["1234", "56789"].join(""),
   assign: ["hunter", "22-xyz"].join(""),
   escapedAssign: ["abcdef", "-secret"].join(""),
-  yaml: ["hunter", "22-long"].join("")
+  yaml: ["hunter", "22-long"].join(""),
+  longCred: ["long-", "credential-value"].join("")
 };
 
 export function materialize(text) {
