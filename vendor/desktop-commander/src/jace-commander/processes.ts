@@ -394,7 +394,9 @@ export function createProcessRegistry(): ProcessRegistry {
       const session = [...sessions.values()].find((item) =>
         item.sessionId === args.sessionId || (typeof args.pid === 'number' && item.pid === args.pid));
       if (!session) throw new IntegrationError('not_found', 'managed process not found');
-      if (session.state !== 'running' && !groupAlive(session.pid)) {
+      // A concluded session's group is gone, and its numeric PID may already name another process group. Signalling
+      // it now could hit an unrelated workload, so a concluded session is never signalled again.
+      if (session.state !== 'running') {
         return { sessionId: session.sessionId, pid: session.pid, alreadyExited: true };
       }
       terminate(session);
@@ -452,11 +454,11 @@ export function groupHasLiveMember(pid: number): boolean | undefined {
  * Escalation follows the group, not the leader: a descendant can survive the leader's SIGTERM exit.
  */
 function terminate(session: Session): void {
-  // Once the leader has been reaped its group may still hold live descendants; signal them while any remain.
-  if (session.state !== 'running' && !groupAlive(session.pid)) return;
+  // The group stays alive, and its PID reserved, until the session concludes; a concluded session is never signalled.
+  if (session.state !== 'running') return;
   signalGroup(session, 'SIGTERM');
   const escalate = setTimeout(() => {
-    if (groupAlive(session.pid)) signalGroup(session, 'SIGKILL');
+    if (session.state === 'running' && groupAlive(session.pid)) signalGroup(session, 'SIGKILL');
   }, KILL_GRACE_MS);
   escalate.unref();
 }

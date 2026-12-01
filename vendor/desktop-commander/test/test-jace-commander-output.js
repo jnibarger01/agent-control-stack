@@ -304,5 +304,26 @@ await test('waitMs accepts the canonical maximum of 60000 and refuses 60001', as
   assert.equal(out.running, false);
 });
 
+await test('kill on a concluded session never signals a process group, even one a reused PID would name', async () => {
+  // The PID of a concluded session may later name another group. Record every process.kill call and require that none
+  // targets a group after the session has concluded.
+  const started = registry.start({ argv: [exe('printf'), 'finished\\n'], cwd: tmp, timeoutMs: 5000 }, policy);
+  await waitForExit(started.sessionId);
+  const realKill = process.kill;
+  const groupSignals = [];
+  process.kill = (pid, signal) => {
+    if (typeof pid === 'number' && pid < 0 && signal !== 0) groupSignals.push({ pid, signal });
+    return realKill.call(process, pid, signal);
+  };
+  try {
+    const result = await registry.kill({ sessionId: started.sessionId });
+    assert.equal(result.alreadyExited, true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } finally {
+    process.kill = realKill;
+  }
+  assert.deepEqual(groupSignals, [], 'a group signal was sent to a concluded session');
+});
+
 console.log(`output: ${passed} passed`);
 fs.rmSync(tmp, { recursive: true, force: true });
