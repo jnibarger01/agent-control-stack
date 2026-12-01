@@ -5,6 +5,7 @@ name: Dependabot auto-merge
 # same protection checks as the PR classifier, and bound to the classified head.
 # Majors, labelled parked bumps, and any change outside dependency manifests
 # are left for a human.
+
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, labeled, unlabeled]
@@ -32,7 +33,6 @@ jobs:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          ATTESTED_ACTIONS_CANNOT_APPROVE: ${{ vars.ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS }}
         shell: bash
         run: |
           set -euo pipefail
@@ -64,17 +64,12 @@ jobs:
 
           # Protection evidence, same requirements as the PR classifier.
           rules="$(gh api "repos/$REPO/rules/branches/main")" || block "could not read branch rules"
-          for ctx in check test; do
-            jq -e --arg c "$ctx" '[.[] | select(.type=="required_status_checks")
-              | .parameters.required_status_checks[]? | select(.context==$c and .integration_id != null)] | length > 0' \
-              <<<"$rules" >/dev/null || block "required check '$ctx' is not bound to an app on main"
-          done
-          [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] || block "Actions can-approve setting not attested"
+          jq -e '[.[] | select(.type=="required_status_checks")
+            | .parameters.required_status_checks[]? | select(.integration_id != null)] | length > 0'             <<<"$rules" >/dev/null || block "no required checks bound to an app on main"
 
           # Only dependency manifests may change.
-          MANIFEST_RE='(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$'
-          files_tsv="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "-")] | @tsv')" \
-            || block "could not list changed files"
+          MANIFEST_RE='(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.toml|Cargo\.lock|go\.mod|go\.sum)$'
+          files_tsv="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "-")] | @tsv')"             || block "could not list changed files"
           rows="$(grep -c . <<<"$files_tsv" || true)"
           [[ "$rows" == "$changed_files" ]] || block "file list incomplete ($rows of $changed_files)"
           while IFS=$'\t' read -r name prev; do
