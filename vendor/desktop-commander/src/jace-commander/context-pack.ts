@@ -149,33 +149,39 @@ const REDACTIONS: ReadonlyArray<{ name: string; pattern: RegExp; replace?: (matc
 const SECRET_KEY = /(?:password|passwd|secret|token|apikey|accesskey|privatekey)$/u;
 
 /**
- * Structured pass over a whole-text JSON document. String values under secret-like keys are located by their exact
- * source text (the reviver's `context.source`) and replaced in place. Nothing else is re-serialized, so unsafe
- * integers, number formatting and key order survive; a re-serialized copy would silently change them.
- * Returns undefined when the text does not parse, or is nested too deeply for the reviver; the pattern pass still runs.
+ * Structured pass over a whole-text JSON document. Values under secret-like keys are collected by decoded value, then
+ * every JSON string token in the original text whose decoded value matches one is replaced, in a single scan. Escaped
+ * spellings (`sample`) match too, and nothing else is re-serialized, so unsafe integers and formatting survive.
+ * Works on any Node version: it does not depend on reviver source text. Returns undefined when the text does not
+ * parse, or is nested too deeply for the reviver; the pattern pass still runs.
  */
 function redactJsonSource(text: string): { text: string; count: number } | undefined {
-  const secretLiterals: string[] = [];
-  const parseWithSources = JSON.parse as (
-    source: string,
-    reviver: (key: string, value: unknown, context?: { source?: string }) => unknown,
-  ) => unknown;
+  const secretValues = new Set<string>();
+  let count = 0;
   try {
-    parseWithSources(text, (key, value, context) => {
+    JSON.parse(text, (key: string, value: unknown) => {
       if (typeof value === 'string' && value.length > 0 && SECRET_KEY.test(key.toLowerCase().replace(/[^a-z0-9]/gu, ''))) {
-        // Node 20 has no `context.source`; the canonical literal matches ordinary strings, and the pattern pass covers the rest.
-        secretLiterals.push(context?.source ?? JSON.stringify(value));
+        secretValues.add(value);
+        count += 1;
       }
       return value;
     });
   } catch {
     return undefined;
   }
-  let out = text;
-  // Replacing by literal also catches the same secret under another key; each replacement is a complete JSON string,
-  // so the document stays well-formed.
-  for (const literal of new Set(secretLiterals)) out = out.split(literal).join('"[REDACTED:assignment]"');
-  return { text: out, count: secretLiterals.length };
+  if (count === 0) return { text, count: 0 };
+  // Every string token in a valid JSON document is one `"…"` run with escapes; keys are tokens too, so a key equal to a
+  // secret is redacted as well. Each replacement is a complete JSON string, so the document stays well-formed.
+  const out = text.replace(/"(?:[^"\\]|\\.)*"/gu, (token) => {
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(token);
+    } catch {
+      return token;
+    }
+    return typeof decoded === 'string' && secretValues.has(decoded) ? '"[REDACTED:assignment]"' : token;
+  });
+  return { text: out, count };
 }
 
 /** Redacts known secret shapes; returns the text and how many of each shape were replaced. */

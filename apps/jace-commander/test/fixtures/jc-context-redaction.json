@@ -25,6 +25,12 @@
       "present": ["DATABASE_PASSWORD=\"[REDACTED:assignment]\"", "HOST=db"]
     },
     {
+      "name": "json secret written with a unicode escape is still redacted",
+      "input": "{\"privateKey\":\"\\u0073ample-credential\"}",
+      "absent": ["ample-credential"],
+      "present": ["\"privateKey\":\"[REDACTED:assignment]\""]
+    },
+    {
       "name": "short quoted value does not swallow the next assignment",
       "input": "PASSWORD=\"short\" API_KEY=\"{{longCred}}\"",
       "absent": ["{{longCred}}"],
