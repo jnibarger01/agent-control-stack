@@ -53,8 +53,8 @@ function fakeAcs({ pendingPolls = 2, finalError, nonceChallengeFirst = false } =
       polls += 1;
       if (nonceChallengeFirst && polls === 1) return json(400, { error: 'use_dpop_nonce' }, { 'DPoP-Nonce': 'nonce-one' });
       if (nonceChallengeFirst && polls === 2) {
-        const [h, p] = String(headers.DPoP ?? headers.dpop).split('.');
-        assert.equal(JSON.parse(Buffer.from(p, 'base64url').toString('utf8')).nonce, 'nonce-one');
+        const payload = String(headers.DPoP ?? headers.dpop).split('.')[1];
+        assert.equal(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')).nonce, 'nonce-one');
       }
       if (polls <= pendingPolls) return json(400, { error: polls === 1 ? 'slow_down' : 'authorization_pending' });
       if (finalError) return json(400, { error: finalError });
