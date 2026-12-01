@@ -7,6 +7,24 @@
       "present": ["[REDACTED:assignment]"]
     },
     {
+      "name": "json unsafe integer beside a secret keeps its digits",
+      "input": "{\"account_id\":9007199254740993,\"password\":\"{{horse}}\"}",
+      "absent": ["{{horse}}"],
+      "present": ["\"account_id\":9007199254740993", "[REDACTED:assignment]"]
+    },
+    {
+      "name": "json secret value containing spaces",
+      "input": "{\"password\": \"{{horse}} battery staple\"}",
+      "absent": ["{{horse}}", "battery staple"],
+      "present": ["[REDACTED:assignment]"]
+    },
+    {
+      "name": "quoted dotenv value containing spaces",
+      "input": "DATABASE_PASSWORD=\"{{horse}} battery staple\"\nHOST=db",
+      "absent": ["{{horse}}", "battery staple"],
+      "present": ["DATABASE_PASSWORD=\"[REDACTED:assignment]\"", "HOST=db"]
+    },
+    {
       "name": "json pretty-printed multiline",
       "input": "{\n  \"api_key\": \"{{apiKey}}\",\n  \"name\": \"svc\"\n}\n",
       "absent": ["{{apiKey}}"],
