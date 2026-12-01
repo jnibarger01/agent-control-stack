@@ -200,8 +200,8 @@ describe("forward-compatible migrations (bridge release B0)", () => {
   it.each([
     ["a different checksum", { checksum: "0".repeat(64) }],
     ["a different name", { name: "retry_fence_renamed" }],
-    ["a different filename", { filename: "083_other.sql" }],
-    ["an unlisted version", { version: 84, filename: "084_retry_fence_cleanup_evidence.sql" }]
+    ["a different filename", { filename: "088_other.sql" }],
+    ["an unlisted version", { version: 89, filename: "089_retry_fence_cleanup_evidence.sql" }]
   ])("fails on a later migration row with %s", (_label, change) => {
     const path = migratedDatabase();
     const entry = forwardCompatibleMigrations()[0]!;

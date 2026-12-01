@@ -20,11 +20,11 @@ This release accepts a short, reviewed list of later migrations instead
 
 | Version | Name                           | Ships in                                 | Why it is safe for this release                                                                  |
 | ------- | ------------------------------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| 083     | `retry_fence_cleanup_evidence` | ACS Rust migration (retry fence) release | Two new append-only tables with foreign keys to rows this release never deletes; no other change |
+| 088     | `retry_fence_cleanup_evidence` | ACS Rust migration (retry fence) release | Two new append-only tables with foreign keys to rows this release never deletes; no other change |
 
 ## Rehearsal (2026-11-22, staging port 3100, production-data copy)
 
-1. The migration-branch gateway applied 083 to a copy of the production database and served writes.
+1. The migration-branch gateway applied this migration (then numbered 083, now reserved as 088) to a copy of the production database and served writes.
 2. This bridge release, started on that database: `/readyz` 200 with `migrations: ok`; an authenticated sweep of
    every parameterless public GET operation returned the same statuses as the other releases; a work item was
    created and the audit chain stayed valid.

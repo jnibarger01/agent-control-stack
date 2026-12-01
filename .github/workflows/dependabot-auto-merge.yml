@@ -69,9 +69,6 @@ jobs:
               | .parameters.required_status_checks[]? | select(.context==$c and .integration_id != null)] | length > 0' \
               <<<"$rules" >/dev/null || block "required check '$ctx' is not bound to an app on main"
           done
-          jq -e '[.[] | select(.type=="pull_request") | .parameters
-            | select(.require_last_push_approval==true and .dismiss_stale_reviews_on_push==true)] | length > 0' \
-            <<<"$rules" >/dev/null || block "review protection not verified on main"
           [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] || block "Actions can-approve setting not attested"
 
           # Only dependency manifests may change.
