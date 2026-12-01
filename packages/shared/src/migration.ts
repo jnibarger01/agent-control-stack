@@ -155,10 +155,68 @@ const migrationFiles = [
   { version: 76, name: "jace_commander_native_tools", filename: "076_jace_commander_native_tools.sql" },
   { version: 77, name: "jace_mem_capability_issuances", filename: "077_jace_mem_capability_issuances.sql" },
   { version: 78, name: "jc_native_gui_tools", filename: "078_jc_native_gui_tools.sql" },
+  // 079–088 are reserved below; 084–086 are claimed by the Herdr tools in this PR.
   { version: 84, name: "jc_herdr_readonly_tools", filename: "084_jc_herdr_readonly_tools.sql" },
   { version: 85, name: "jc_herdr_agent_tools", filename: "085_jc_herdr_agent_tools.sql" },
   { version: 86, name: "jc_herdr_approval_issuances", filename: "086_jc_herdr_approval_issuances.sql" }
 ] as const;
+
+/**
+ * Migration versions claimed by unmerged work. A branch may register a reserved version only under the reserved
+ * name, so two lineages can never ship different SQL under one version (a database that recorded one would then
+ * fail every release carrying the other with "migration metadata mismatch"). Remove an entry when its migration
+ * lands in `migrationFiles`. See docs/migrations/reservations.md.
+ */
+export const RESERVED_MIGRATION_VERSIONS: Readonly<Record<number, { name: string | null; lineage: string }>> = {
+  // A null name holds or retires the version without permitting registration; see docs/migrations/reservations.md.
+  75: { name: null, lineage: "ARES / JC context-pack integration (#400)" },
+  79: { name: "device_auth_refresh_recovery", lineage: "JCA2 device auth (#459, #469)" },
+  80: { name: "device_auth_dpop", lineage: "JCA2 device auth (#459, #469)" },
+  81: { name: "black_box_durable", lineage: "JC kernel witness (feat/jc-kernel-witness-*)" },
+  82: { name: "black_box_transactional_worm_v2", lineage: "JC kernel witness (feat/jc-kernel-witness-*)" },
+  83: { name: null, lineage: "Retired draft retry-fence slot (#465/#467), superseded by 088 above 084–087" },
+  84: { name: "jc_herdr_readonly_tools", lineage: "JC Herdr read-only tools (#471)" },
+  85: { name: "jc_herdr_agent_tools", lineage: "JC Herdr agent tools (#471)" },
+  86: { name: "jc_herdr_approval_issuances", lineage: "JC Herdr approval issuances (#471)" },
+  87: { name: "jc_herdr_control_tools", lineage: "JC Herdr control tools (feat/jc-herdr-orchestration-20261128)" },
+  88: { name: "retry_fence_cleanup_evidence", lineage: "ACS Rust migration retry fence & cleanup evidence (ADR-0032)" }
+};
+
+export interface ForwardCompatibleMigration {
+  version: number;
+  name: string;
+  filename: string;
+  checksum: string;
+}
+
+/**
+ * Migrations that a later release applies and that this release accepts in an existing database, so the later
+ * release can be rolled back by redeploying this one without restoring the database
+ * (docs/migrations/production-cutover-plan.md, step B0). Each entry was reviewed as additive: it only creates new
+ * tables, indexes on those tables and triggers on those tables, so nothing this release reads or writes changes.
+ * The reviewed SQL ships in `storage/migrations/forward-compatible/` (never applied by this release) and its
+ * checksum is derived from that file. A database row is accepted only when version, name, filename and checksum
+ * all match exactly.
+ */
+const forwardCompatibleMigrationFiles = [
+  { version: 88, name: "retry_fence_cleanup_evidence", filename: "088_retry_fence_cleanup_evidence.sql" }
+] as const;
+
+const forwardCompatibleDir = new URL("forward-compatible/", migrationsDir);
+
+export function forwardCompatibleMigrations(): ForwardCompatibleMigration[] {
+  return forwardCompatibleMigrationFiles.map((migration) => ({
+    ...migration,
+    checksum: createHash("sha256")
+      .update(readFileSync(new URL(migration.filename, forwardCompatibleDir), "utf8"))
+      .digest("hex")
+  }));
+}
+
+/** The reviewed SQL of a forward-compatible migration (tests only verify it; this release never applies it). */
+export function forwardCompatibleMigrationSql(filename: string): string {
+  return readFileSync(new URL(filename, forwardCompatibleDir), "utf8");
+}
 
 export function controlPlaneMigrations(): ControlPlaneMigration[] {
   return migrationFiles.map((migration) => {

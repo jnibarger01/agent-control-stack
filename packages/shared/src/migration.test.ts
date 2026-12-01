@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { applyControlPlaneMigrations, controlPlaneMigrations } from "./migration.js";
+import { RESERVED_MIGRATION_VERSIONS, applyControlPlaneMigrations, controlPlaneMigrations } from "./migration.js";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -998,5 +998,56 @@ describe("recovery migration 37-38 lineage", () => {
     expect(
       controlPlaneMigrations().filter((migration) => migration.filename === "043_work_item_assignments.sql")
     ).toHaveLength(1);
+  });
+});
+
+describe("migration version reservations", () => {
+  it("never registers a reserved version under another name", () => {
+    for (const migration of controlPlaneMigrations()) {
+      const reservation = RESERVED_MIGRATION_VERSIONS[migration.version];
+      if (!reservation) continue;
+      expect(
+        { version: migration.version, name: migration.name },
+        `version ${migration.version} is reserved for ${reservation.lineage}`
+      ).toEqual({ version: migration.version, name: reservation.name });
+    }
+  });
+
+  it("reserves 088 for retry_fence_cleanup_evidence strictly above all active claims (079–087)", () => {
+    expect(RESERVED_MIGRATION_VERSIONS[88]).toEqual({
+      name: "retry_fence_cleanup_evidence",
+      lineage: "ACS Rust migration retry fence & cleanup evidence (ADR-0032)"
+    });
+    const shipped = controlPlaneMigrations().map((migration) => migration.version);
+    const highest = Math.max(...shipped);
+    expect(highest).toBeLessThan(88);
+  });
+
+  it("migration 086 extends the immutable issuance approval CHECK for Herdr tools", () => {
+    const db = database();
+    try {
+      const row = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jace_commander_capability_issuances'")
+        .get() as { sql: string } | undefined;
+      expect(row?.sql).toContain("'herdr_prompt'");
+      expect(row?.sql).toContain("'herdr_orchestrate'");
+      expect(row?.sql).toContain("AND approval_id IS NOT NULL");
+      expect(row?.sql).toContain("AND approval_id IS NULL");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("ships no SQL file under a reserved version that the registry does not list", () => {
+    const registered = new Set(controlPlaneMigrations().map((migration) => migration.filename));
+    const files = readdirSync(join(import.meta.dirname, "../../../storage/migrations")).filter((file) =>
+      /^\d{3}_.+\.sql$/u.test(file)
+    );
+    for (const file of files) {
+      const version = Number(file.slice(0, 3));
+      if (RESERVED_MIGRATION_VERSIONS[version] && !registered.has(file)) {
+        expect.fail(`${file} uses reserved version ${version} without registering it`);
+      }
+    }
   });
 });

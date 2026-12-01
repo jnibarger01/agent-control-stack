@@ -296,7 +296,7 @@ async function classify(opened: OpenedPath): Promise<FileKind> {
   if (Object.prototype.hasOwnProperty.call(IMAGE_MIME, path.extname(opened.real).toLowerCase())) return 'image';
   const sample = Buffer.alloc(Math.min(4096, opened.stats.size));
   const { bytesRead } = sample.length ? await opened.handle.read(sample, 0, sample.length, 0) : { bytesRead: 0 };
-  return bytesRead > 0 && (await isBinaryFile(sample, bytesRead)) ? 'binary' : 'text';
+  return bytesRead > 0 && (await isBinaryFile(sample, { size: bytesRead })) ? 'binary' : 'text';
 }
 
 /** Count lines through the descriptor (bounded memory); undefined above maxLineCountBytes. */
