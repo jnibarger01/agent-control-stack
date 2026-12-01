@@ -20,8 +20,6 @@ paths = [
   '''(^|/)vendor/desktop-commander/test/test-execution-tools\.js$''',
   # Black-box recorder: synthetic shapes (SYNTH*) used only to assert redaction.
   '''(^|/)packages/black-box-recorder/src/redact-leaks\.test\.ts$''',
-  # Context-pack redaction fixtures: fake key shapes, not credentials.
-  '''(^|/)vendor/desktop-commander/test/test-jace-commander-context-pack\.js$'''
 ]
 regexes = [
   '''(?i)authorization:\s*bearer\s+(?:change-me-local-dev|local-dev-token)''',

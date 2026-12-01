@@ -60,13 +60,21 @@ await test('each item carries provenance: trust, location, source and emitted ha
 });
 
 await test('redacts common secret shapes and counts each kind', () => {
+  const fake = {
+    openai: ['sk', '-abcdefghijklmnop', '1234'].join(''),
+    github: ['ghp_', 'abcdefghijklmnop', 'qrstuvwxyz0123'].join(''),
+    aws: ['AKIA', 'ABCDEFGHIJKLMNOP'].join(''),
+    bearer: ['abcdef', 'ghijklmnop'].join(''),
+    password: ['correct', '-horse-9'].join(''),
+    urlPassword: ['hunter', '22pass'].join(''),
+  };
   const text = [
-    'key sk-abcdefghijklmnop1234',
-    'gh ghp_abcdefghijklmnopqrstuvwxyz0123',
-    'aws AKIAABCDEFGHIJKLMNOP',
-    'auth Bearer abcdefghijklmnop',
-    'url https://user:hunter22pass@example.com/x',
-    'password = correct-horse-9',
+    `key ${fake.openai}`,
+    `gh ${fake.github}`,
+    `aws ${fake.aws}`,
+    `auth Bearer ${fake.bearer}`,
+    `url https://user:${fake.urlPassword}@example.com/x`,
+    `password = ${fake.password}`,
   ].join('\n');
   const { text: out, redactions } = redactContext(text);
   assert.doesNotMatch(out, /sk-abcdefghijklmnop1234|ghp_abcdef|AKIAABCDEF|hunter22pass|correct-horse-9|Bearer abcdef/u);
