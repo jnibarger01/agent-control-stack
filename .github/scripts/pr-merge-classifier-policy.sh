@@ -21,7 +21,12 @@ prc_ruleset_access_mode() {
 prc_required_check_specs_valid() {
   local specs="$1"
   jq -e --argjson required "$PRC_REQUIRED_CHECKS_JSON" \
-    '. as $specs | all($required[]; . as $r | any($specs[]?; .context == $r.context and .app_id == $r.app_id))' \
+    '. as $specs
+    | ($required | type == "array" and length > 0)
+      and ($specs | type == "array" and length > 0
+        and all(.[]; (.context | type == "string" and length > 0)
+          and (.app_id | type == "number" and . > 0)))
+      and all($required[]; . as $r | any($specs[]; .context == $r.context and .app_id == $r.app_id))' \
     <<<"$specs" >/dev/null
 }
 
@@ -40,11 +45,12 @@ prc_classic_check_specs() {
 # completed status, and successful conclusion.
 prc_verify_check_runs() {
   local specs="$1" runs="$2" head_sha="$3" spec context app_id
+  prc_required_check_specs_valid "$specs" || return 1
   while IFS=$'\t' read -r context app_id; do
     [[ -n "$context" && -n "$app_id" ]] || return 1
     if ! jq -e --arg context "$context" --arg sha "$head_sha" --argjson app "$app_id" '
       [.[] | select(.name == $context and .app.id == $app and .head_sha == $sha)]
-      | sort_by(.started_at // "") | last
+      | if length == 0 then empty else max_by(.id) end
       | select(.status == "completed" and .conclusion == "success")
     ' <<<"$runs" >/dev/null; then
       printf 'Required check missing or not successful on expected head: %s\n' "$context" >&2

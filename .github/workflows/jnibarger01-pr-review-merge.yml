@@ -13,6 +13,10 @@ name: PR merge classifier
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, edited]
+  # Re-evaluate once required checks are created and again when their final
+  # attempt completes. A queued/latest retry must not be hidden by an older pass.
+  check_run:
+    types: [created, rerequested, completed]
 
 permissions:
   contents: read
@@ -20,7 +24,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: pr-merge-classifier-${{ github.event.pull_request.number }}
+  group: pr-merge-classifier-${{ github.event.pull_request.number || github.event.check_run.pull_requests[0].number || github.event.check_run.head_sha }}
   cancel-in-progress: true
 
 jobs:
@@ -29,6 +33,11 @@ jobs:
     name: PR review and merge gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    if: >-
+      github.event_name != 'check_run' ||
+      (github.event.check_run.name == 'check' && github.event.check_run.app.id == 15368) ||
+      (github.event.check_run.name == 'test' && github.event.check_run.app.id == 15368) ||
+      (github.event.check_run.name == 'GitGuardian Security Checks' && github.event.check_run.app.id == 46505)
 
     steps:
       - name: Checkout trusted default-branch policy helpers
@@ -40,9 +49,10 @@ jobs:
       - name: Classify and enable auto-merge
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number || github.event.check_run.pull_requests[0].number }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.event.check_run.head_sha }}
           ATTESTED_ACTIONS_CANNOT_APPROVE: ${{ vars.ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS }}
         shell: bash
         run: |
@@ -65,6 +75,13 @@ jobs:
 
           block() { echo "BLOCK: $*" >&2; exit 1; }
           summary() { echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
+
+          # Some check_run events have no associated open PR. Ignore those
+          # safely; the PR-triggered run remains the authoritative classifier.
+          [[ -n "$PR" && "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]] || {
+            summary "Check event has no associated PR head; nothing to classify."
+            exit 0
+          }
 
           # 1. Read the PR once. Everything below is bound to EXPECTED_HEAD.
           pr_json="$(gh api "repos/$REPO/pulls/$PR")" || block "could not read PR #$PR"
@@ -115,7 +132,7 @@ jobs:
             fi
 
             check_run_lines="$(gh api --paginate "repos/$REPO/commits/$EXPECTED_HEAD/check-runs" \
-              --jq '.check_runs[] | {name,head_sha,status,conclusion,started_at,app:{id:.app.id}}')" \
+              --jq '.check_runs[] | {id,name,head_sha,status,conclusion,started_at,app:{id:.app.id}}')" \
               || block "could not read check runs for expected head $EXPECTED_HEAD"
             check_runs="$(jq -s '.' <<<"$check_run_lines")"
             prc_verify_check_runs "$check_specs" "$check_runs" "$EXPECTED_HEAD" \
@@ -159,16 +176,16 @@ jobs:
 
           if (( sensitive )); then
             summary "Result: security-sensitive path detected; auto-merge disabled."
-            gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
-            gh pr comment "$PR" -b "Security-sensitive path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
+            gh pr merge --repo "$REPO" --disable-auto "$PR" >/dev/null 2>&1 || true
+            gh pr comment --repo "$REPO" "$PR" -b "Security-sensitive path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
             exit 0
           fi
 
           # 5. Every path must be allowlisted, and sensitive paths already won.
           if (( !allow )); then
             summary "Result: unclassified path detected; auto-merge disabled."
-            gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
-            gh pr comment "$PR" -b "Unclassified path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
+            gh pr merge --repo "$REPO" --disable-auto "$PR" >/dev/null 2>&1 || true
+            gh pr comment --repo "$REPO" "$PR" -b "Unclassified path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
             exit 0
           fi
 
@@ -178,5 +195,5 @@ jobs:
           fi
 
           # 6. Ordinary change: enable native auto-merge bound to the classified head.
-          gh pr merge --auto --squash --match-head-commit "$EXPECTED_HEAD" "$PR"
+          gh pr merge --repo "$REPO" --auto --squash --match-head-commit "$EXPECTED_HEAD" "$PR"
           summary "Result: auto-merge enabled for head $EXPECTED_HEAD."
