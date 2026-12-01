@@ -126,16 +126,21 @@ const REDACTIONS: ReadonlyArray<{ name: string; pattern: RegExp; replace?: (matc
     replace: (_match, prefix) => `${prefix}[REDACTED:url_credentials]@`,
   },
   {
-    // The secret word must end the key, so `tokenizer = ...` and `password_hint: ...` are not matched. Quoted
-    // and backslash-escaped keys and values (JSON inside a larger text) are matched; the value may not be empty.
+    // The secret word must end the key, so `tokenizer = ...` and `password_hint: ...` are not matched. Quoted and
+    // backslash-escaped keys are matched (JSON inside a larger text). A quoted value may contain spaces and runs to its
+    // own closing quote, so `PASSWORD="correct horse"` is whole; an unquoted value stops at whitespace and delimiters.
     name: 'assignment',
     // The key prefix is bounded: an unbounded prefix backtracks at every position in a long run of key characters
     // (quadratic time on input such as `a-a-a-…`). Keys longer than 128 characters before the secret word are not matched.
-    pattern: /(\\?["']?)(\b[A-Za-z0-9_.-]{0,128}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key))\1(\s*[:=]\s*)(\\?["']?)((?:\\.|[^\\\s"',;]){6,})\4/giu,
-    replace: (match, quote, key, separator, valueQuote, value) => {
+    // Quoted values are bounded for the same reason.
+    pattern:
+      /(\\?["']?)(\b[A-Za-z0-9_.-]{0,128}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key))\1(\s*[:=]\s*)(?:(\\?["'])((?:\\.|[^\\\n]){6,4096}?)\4|((?:\\.|[^\\\s"',;]){6,}))/giu,
+    replace: (match, quote, key, separator, valueQuote, quotedValue, plainValue) => {
+      const value: string | undefined = quotedValue ?? plainValue;
       // A value that is already a placeholder came from the structured pass; leave it, and do not count it again.
-      if (value.startsWith('[REDACTED:')) return match;
-      return `${quote}${key}${quote}${separator}${valueQuote}[REDACTED:assignment]${valueQuote}`;
+      if (value === undefined || value.startsWith('[REDACTED:')) return match;
+      if (quotedValue !== undefined) return `${quote}${key}${quote}${separator}${valueQuote}[REDACTED:assignment]${valueQuote}`;
+      return `${quote}${key}${quote}${separator}[REDACTED:assignment]`;
     },
   },
 ];
@@ -143,80 +148,51 @@ const REDACTIONS: ReadonlyArray<{ name: string; pattern: RegExp; replace?: (matc
 /** Keys whose string values are secrets, matched on the normalized key: `auth_token` and `authToken` match, `tokenizer` does not. */
 const SECRET_KEY = /(?:password|passwd|secret|token|apikey|accesskey|privatekey)$/u;
 
-function parseJson(text: string): { value: unknown } | undefined {
+/**
+ * Structured pass over a whole-text JSON document. String values under secret-like keys are located by their exact
+ * source text (the reviver's `context.source`) and replaced in place. Nothing else is re-serialized, so unsafe
+ * integers, number formatting and key order survive; a re-serialized copy would silently change them.
+ * Returns undefined when the text does not parse, or is nested too deeply for the reviver; the pattern pass still runs.
+ */
+function redactJsonSource(text: string): { text: string; count: number } | undefined {
+  const secretLiterals: string[] = [];
+  const parseWithSources = JSON.parse as (
+    source: string,
+    reviver: (key: string, value: unknown, context?: { source?: string }) => unknown,
+  ) => unknown;
   try {
-    return { value: JSON.parse(text) };
+    parseWithSources(text, (key, value, context) => {
+      if (
+        typeof value === 'string' &&
+        value.length > 0 &&
+        context?.source !== undefined &&
+        SECRET_KEY.test(key.toLowerCase().replace(/[^a-z0-9]/gu, ''))
+      ) {
+        secretLiterals.push(context.source);
+      }
+      return value;
+    });
   } catch {
     return undefined;
   }
-}
-
-/**
- * Structured pass over parsed JSON: string values under secret-like keys become placeholders, and string values
- * that are themselves JSON documents are walked too. Other values are returned unchanged.
- */
-/** Deeper JSON is left to the pattern pass, so a hostile nesting depth cannot exhaust the stack. */
-const MAX_JSON_DEPTH = 64;
-
-function redactJsonValue(value: unknown, redactions: Record<string, number>, depth: number): { value: unknown; changed: boolean } {
-  if (depth > MAX_JSON_DEPTH) return { value, changed: false };
-  if (typeof value === 'string') {
-    const trimmed = value.trimStart();
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      const nested = parseJson(trimmed);
-      if (nested) {
-        const walked = redactJsonValue(nested.value, redactions, depth + 1);
-        if (walked.changed) return { value: JSON.stringify(walked.value), changed: true };
-      }
-    }
-    return { value, changed: false };
-  }
-  if (Array.isArray(value)) {
-    let changed = false;
-    const items = value.map((item) => {
-      const walked = redactJsonValue(item, redactions, depth + 1);
-      changed ||= walked.changed;
-      return walked.value;
-    });
-    return { value: items, changed };
-  }
-  if (value !== null && typeof value === 'object') {
-    let changed = false;
-    const out: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value)) {
-      if (typeof child === 'string' && child.length > 0 && SECRET_KEY.test(key.toLowerCase().replace(/[^a-z0-9]/gu, ''))) {
-        out[key] = '[REDACTED:assignment]';
-        redactions.assignment = (redactions.assignment ?? 0) + 1;
-        changed = true;
-      } else {
-        const walked = redactJsonValue(child, redactions, depth + 1);
-        out[key] = walked.value;
-        changed ||= walked.changed;
-      }
-    }
-    return { value: out, changed };
-  }
-  return { value, changed: false };
+  let out = text;
+  // Replacing by literal also catches the same secret under another key; each replacement is a complete JSON string,
+  // so the document stays well-formed.
+  for (const literal of new Set(secretLiterals)) out = out.split(literal).join('"[REDACTED:assignment]"');
+  return { text: out, count: secretLiterals.length };
 }
 
 /** Redacts known secret shapes; returns the text and how many of each shape were replaced. */
 export function redactContext(text: string): { text: string; redactions: Record<string, number> } {
   const redactions: Record<string, number> = {};
   let out = text;
-  // A whole-text JSON document is redacted structurally; it is re-serialized only when something was redacted.
+  // A whole-text JSON document is redacted by source position first; the pattern pass then covers everything else.
   const trimmed = text.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    const parsed = parseJson(trimmed);
-    if (parsed) {
-      const structural: Record<string, number> = {};
-      try {
-        const walked = redactJsonValue(parsed.value, structural, 0);
-        if (walked.changed) out = JSON.stringify(walked.value, null, 2);
-        Object.assign(redactions, structural);
-      } catch (error) {
-        // Too deep to re-serialize: keep the text as it is. The pattern pass below still runs over it.
-        if (!(error instanceof RangeError)) throw error;
-      }
+    const structural = redactJsonSource(text);
+    if (structural) {
+      out = structural.text;
+      if (structural.count > 0) redactions.assignment = structural.count;
     }
   }
   for (const rule of REDACTIONS) {
