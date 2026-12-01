@@ -31,6 +31,12 @@
       "present": ["\"privateKey\":\"[REDACTED:assignment]\""]
     },
     {
+      "name": "duplicate secret keys: the shadowed earlier value is redacted too",
+      "input": "{\"privateKey\":\"{{firstCred}}\",\"privateKey\":\"{{secondCred}}\"}",
+      "absent": ["{{firstCred}}", "{{secondCred}}"],
+      "present": ["[REDACTED:assignment]"]
+    },
+    {
       "name": "short quoted value does not swallow the next assignment",
       "input": "PASSWORD=\"short\" API_KEY=\"{{longCred}}\"",
       "absent": ["{{longCred}}"],

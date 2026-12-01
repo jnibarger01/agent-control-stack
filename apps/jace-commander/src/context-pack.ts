@@ -148,6 +148,15 @@ const REDACTIONS: ReadonlyArray<{ name: string; pattern: RegExp; replace?: (matc
 /** Keys whose string values are secrets, matched on the normalized key: `auth_token` and `authToken` match, `tokenizer` does not. */
 const SECRET_KEY = /(?:password|passwd|secret|token|apikey|accesskey|privatekey)$/u;
 
+/** Decodes one JSON string token; undefined when it is not valid JSON. */
+function decodeToken(token: string): unknown {
+  try {
+    return JSON.parse(token);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Structured pass over a whole-text JSON document. Values under secret-like keys are collected by decoded value, then
  * every JSON string token in the original text whose decoded value matches one is replaced, in a single scan. Escaped
@@ -156,18 +165,29 @@ const SECRET_KEY = /(?:password|passwd|secret|token|apikey|accesskey|privatekey)
  * parse, or is nested too deeply for the reviver; the pattern pass still runs.
  */
 function redactJsonSource(text: string): { text: string; count: number } | undefined {
-  const secretValues = new Set<string>();
-  let count = 0;
   try {
-    JSON.parse(text, (key: string, value: unknown) => {
-      if (typeof value === 'string' && value.length > 0 && SECRET_KEY.test(key.toLowerCase().replace(/[^a-z0-9]/gu, ''))) {
-        secretValues.add(value);
-        count += 1;
-      }
-      return value;
-    });
+    JSON.parse(text);
   } catch {
     return undefined;
+  }
+  // Pairs come from the raw string tokens, not the parsed object: JSON.parse keeps only the last of duplicate keys, so
+  // an earlier shadowed secret would otherwise never be seen.
+  const tokens = [...text.matchAll(/"(?:[^"\\]|\\.)*"/gu)];
+  const secretValues = new Set<string>();
+  let count = 0;
+  for (let index = 0; index + 1 < tokens.length; index += 1) {
+    const key = tokens[index];
+    const value = tokens[index + 1];
+    const keyEnd = (key.index ?? 0) + key[0].length;
+    if (!/^\s*:\s*$/u.test(text.slice(keyEnd, value.index ?? 0))) continue;
+    const decodedKey = decodeToken(key[0]);
+    const decodedValue = decodeToken(value[0]);
+    if (typeof decodedKey === 'string' && typeof decodedValue === 'string' && decodedValue.length > 0) {
+      if (SECRET_KEY.test(decodedKey.toLowerCase().replace(/[^a-z0-9]/gu, ''))) {
+        secretValues.add(decodedValue);
+        count += 1;
+      }
+    }
   }
   if (count === 0) return { text, count: 0 };
   // Every string token in a valid JSON document is one `"…"` run with escapes; keys are tokens too, so a key equal to a
