@@ -22,7 +22,7 @@ import { localRoutingFromEnv, stripAuthorityMeta } from './jc-routing.js';
 import { managedModeFromEnv, jcModeFromEnv, identityAttribution, capabilityTransport, acsPost, isToolsCall, dcRuntimeIdentityFromState, issueRuntimeBootstrap, completeRuntimeBootstrap, injectRuntimeBootstrap } from './managed.js';
 import { enableAcsTiming } from './acs-timing.js';
 import { dcBridgeReady, jcBridgeReady } from './readiness.js';
-import { REPORTABLE_REFRESH_FAILURES, bearerChallenge, classifyTokenAuth, createAuthEventReporter, dpopChallenge, equalSecrets, resolveRefresh } from './auth-health.js';
+import { REPORTABLE_REFRESH_FAILURES, bearerChallenge, bearerRejectionStatus, classifyTokenAuth, createAuthEventReporter, dpopChallenge, equalSecrets, resolveRefresh } from './auth-health.js';
 import { SUPPORTED_DPOP_ALGS, createNonceManager, isValidJkt, verifyDpopProof } from './dpop.js';
 import { createGatewayStore, normalizeUserCode } from './store.js';
 import { parseFormStrict } from './strict-form.js';
@@ -1137,19 +1137,21 @@ function authenticateRequest(
     nowSec: now(),
   });
   if (!authResult.ok) {
-    log(req.method, pathname, 401, `auth required (${authResult.reason})`);
+    const rejectionStatus = bearerRejectionStatus(authResult.reason);
+    const rejectionError = rejectionStatus === 403 ? 'insufficient_scope' : 'unauthorized';
+    log(req.method, pathname, rejectionStatus, `auth required (${authResult.reason})`);
     if (authResult.clientId && authResult.reason === 'expired') {
       reportAuth(laneName, { clientId: authResult.clientId, subject: authResult.subject }, 'token_rejected', authResult.reason);
     }
     const hasDpopHeader = typeof req.headers['dpop'] === 'string' && req.headers['dpop'].trim().length > 0;
     if (authResult.scheme === 'dpop' || hasDpopHeader || (requireDpop && authResult.reason === 'missing')) {
-      send(res, 401, { error: 'unauthorized' }, {
+      send(res, rejectionStatus, { error: rejectionError }, {
         'WWW-Authenticate': dpopChallenge(dpopBaseChallenge, authResult.reason),
         'DPoP-Nonce': dpopNonces.issue(now()),
       });
       return null;
     }
-    send(res, 401, { error: 'unauthorized' }, {
+    send(res, rejectionStatus, { error: rejectionError }, {
       'WWW-Authenticate': bearerChallenge(baseChallenge, authResult.reason),
       ...(DPOP_NONCE_REQUIRED ? { 'DPoP-Nonce': dpopNonces.issue(now()) } : {}),
     });
