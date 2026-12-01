@@ -15,7 +15,9 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, edited]
 
 permissions:
-  contents: read
+  # contents: write is what GitHub requires for `gh pr merge --auto`.
+  # The job never checks out or runs pull request code.
+  contents: write
   pull-requests: write
 
 concurrency:
@@ -34,6 +36,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          # No checkout, so gh needs the repository named explicitly.
+          GH_REPO: ${{ github.repository }}
+          REQUIRED_CONTEXTS: "check,test"
           PR: ${{ github.event.pull_request.number }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         shell: bash
@@ -51,9 +56,13 @@ jobs:
           # - Workflow changes (.github/workflows/)
           # - Gateway/relay/sandbox/execution boundaries
           # - Security policy and approval logic
-          SENSITIVE_RE='^\\.github/|^vendor/|^\\.github/instructions/|(^|/)CODEOWNERS$|auth|credential|secret|token|oauth|sandbox|execution|gateway|relay|dispatch|lease|permission|approval|polic|secur|key'
-          # Allow: documentation, changelogs, and explicitly audited source paths
-          ALLOW_RE='^docs/|^README\\.md$|^CHANGELOG\\.md$|^\\.github/dependabot\\.yml$|^\\.github/dependabot\\.yaml$|^\\.github/workflows/dependabot-auto-merge\\.yml$'
+          SENSITIVE_RE='^\.github/|^vendor/|^\.github/instructions/|(^|/)CODEOWNERS$|auth|credential|secret|token|oauth|sandbox|execution|gateway|relay|dispatch|lease|permission|approval|polic|secur|key'
+          # Allow: documentation and changelogs only. Nothing under .github/ is
+          # allowed: a workflow or Dependabot config change is never auto-merged.
+          ALLOW_RE='^docs/|^README\.md$|^CHANGELOG\.md$'
+          # Never allowed, even inside an allowed directory (docs/CODEOWNERS is a
+          # live CODEOWNERS file to GitHub).
+          HARD_DENY_RE='(^|/)CODEOWNERS$|^\.github/'
 
           block() { echo "BLOCK: $*" >&2; exit 1; }
           summary() { echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
@@ -65,7 +74,7 @@ jobs:
           state="$(jq -r '.state' <<<"$pr_json")"
           is_draft="$(jq -r '.draft' <<<"$pr_json")"
           author="$(jq -r '.user.login' <<<"$pr_json")"
-          head_repo="$(jq -r '.head.repo.full_name // \"\"' <<<"$pr_json")"
+          head_repo="$(jq -r '.head.repo.full_name // ""' <<<"$pr_json")"
           changed_files="$(jq -r '.changed_files' <<<"$pr_json")"
           [[ "$head_sha" == "$EXPECTED_HEAD" ]] || block "head moved from $EXPECTED_HEAD to $head_sha; a newer run will classify it"
           [[ "$state" == "open" ]] || { summary "PR is not open; nothing to enable."; exit 0; }
@@ -74,11 +83,17 @@ jobs:
           # 2. Verify protections BEFORE trusting any classification. Missing
           #    evidence blocks the PR; it never falls through to auto-merge.
           rules="$(gh api "repos/$REPO/rules/branches/main")" || block "could not read branch rules"
-          # Required checks must be bound to a GitHub Actions app, not a name alone.
-          # We check for at least one required check with integration_id.
-          jq -e '[.[] | select(.type=="required_status_checks")
-            | .parameters.required_status_checks[]? | select(.integration_id != null)] | length > 0' \
-            <<<"$rules" >/dev/null || block "no required checks bound to an app (integration_id) on main"
+          # Every required CI context named in REQUIRED_CONTEXTS must be bound to an
+          # app on main. A drifted ruleset blocks; it never falls back to "any check".
+          [[ -n "${REQUIRED_CONTEXTS// /}" ]] || block "REQUIRED_CONTEXTS is empty; no CI evidence to require"
+          IFS=',' read -r -a required_contexts <<<"$REQUIRED_CONTEXTS"
+          for ctx in "${required_contexts[@]}"; do
+            ctx="$(sed 's/^ *//; s/ *$//' <<<"$ctx")"
+            [[ -n "$ctx" ]] || continue
+            jq -e --arg c "$ctx" '[.[] | select(.type=="required_status_checks")
+              | .parameters.required_status_checks[]? | select(.context==$c and .integration_id != null)] | length > 0' \
+              <<<"$rules" >/dev/null || block "required check '$ctx' is not bound to an app (integration_id) on main"
+          done
 
           # 3. Ineligible PRs: pass without enabling auto-merge; rulesets still apply.
           # These are policy decisions, not errors - exit successfully.
@@ -98,7 +113,8 @@ jobs:
             for p in "$name" "$prev"; do
               # "-" is the sentinel for "no previous name"; empty fields would collapse under tab IFS.
               [[ -n "$p" && "$p" != "-" ]] || continue
-              # Explicitly allowed paths are never sensitive, even if they contain sensitive keywords
+              if echo "$p" | grep -Eiq "$HARD_DENY_RE"; then sensitive=1; summary "sensitive path: $p"; continue; fi
+              # Allowed docs paths are not keyword-matched (docs/oauth.md is still docs).
               if echo "$p" | grep -Eiq "$ALLOW_RE"; then
                 continue
               fi

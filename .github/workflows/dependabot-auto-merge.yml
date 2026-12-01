@@ -11,24 +11,49 @@ on:
     types: [opened, reopened, synchronize, labeled, unlabeled]
 
 permissions:
-  contents: read
+  # contents: write is what GitHub requires for `gh pr merge --auto`.
+  contents: write
   pull-requests: write
 
 jobs:
   dependabot:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
     steps:
+      - name: Honour parking labels
+        id: park
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a labels <<< "$PR_LABELS"
+          for label in "${labels[@]}"; do
+            case "$label" in deps-major|deps-parked)
+              gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
+              echo "Parked label ($label): human review only." >> "$GITHUB_STEP_SUMMARY"
+              echo "parked=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            esac
+          done
+          echo "parked=false" >> "$GITHUB_OUTPUT"
+
       - name: Fetch Dependabot metadata
+        if: steps.park.outputs.parked != 'true'
         id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Classify and enable auto-merge
+        if: steps.park.outputs.parked != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          GH_REPO: ${{ github.repository }}
+          REQUIRED_CONTEXTS: "check,test"
           PR: ${{ github.event.pull_request.number }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
@@ -64,12 +89,22 @@ jobs:
 
           # Protection evidence, same requirements as the PR classifier.
           rules="$(gh api "repos/$REPO/rules/branches/main")" || block "could not read branch rules"
-          jq -e '[.[] | select(.type=="required_status_checks")
-            | .parameters.required_status_checks[]? | select(.integration_id != null)] | length > 0'             <<<"$rules" >/dev/null || block "no required checks bound to an app on main"
+          # Every required CI context named in REQUIRED_CONTEXTS must be bound to an
+          # app on main. A drifted ruleset blocks; it never falls back to "any check".
+          [[ -n "${REQUIRED_CONTEXTS// /}" ]] || block "REQUIRED_CONTEXTS is empty; no CI evidence to require"
+          IFS=',' read -r -a required_contexts <<<"$REQUIRED_CONTEXTS"
+          for ctx in "${required_contexts[@]}"; do
+            ctx="$(sed 's/^ *//; s/ *$//' <<<"$ctx")"
+            [[ -n "$ctx" ]] || continue
+            jq -e --arg c "$ctx" '[.[] | select(.type=="required_status_checks")
+              | .parameters.required_status_checks[]? | select(.context==$c and .integration_id != null)] | length > 0' \
+              <<<"$rules" >/dev/null || block "required check '$ctx' is not bound to an app (integration_id) on main"
+          done
 
           # Only dependency manifests may change.
           MANIFEST_RE='(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.toml|Cargo\.lock|go\.mod|go\.sum)$'
-          files_tsv="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "-")] | @tsv')"             || block "could not list changed files"
+          files_tsv="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "-")] | @tsv')" \
+            || block "could not list changed files"
           rows="$(grep -c . <<<"$files_tsv" || true)"
           [[ "$rows" == "$changed_files" ]] || block "file list incomplete ($rows of $changed_files)"
           while IFS=$'\t' read -r name prev; do
