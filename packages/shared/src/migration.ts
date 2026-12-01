@@ -166,7 +166,6 @@ const migrationFiles = [
  */
 export const RESERVED_MIGRATION_VERSIONS: Readonly<Record<number, { name: string | null; lineage: string }>> = {
   // A null name holds or retires the version without permitting registration; see docs/migrations/reservations.md.
-  75: { name: null, lineage: "ARES / JC context-pack integration (#400)" },
   79: { name: "device_auth_refresh_recovery", lineage: "JCA2 device auth (#459, #469)" },
   80: { name: "device_auth_dpop", lineage: "JCA2 device auth (#459, #469)" },
   81: { name: "black_box_durable", lineage: "JC kernel witness (feat/jc-kernel-witness-*)" },
