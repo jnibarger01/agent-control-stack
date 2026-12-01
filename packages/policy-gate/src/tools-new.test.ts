@@ -140,5 +140,9 @@ describe("new policy-gate tools (envelope, redaction, receipt, audit, trace)", (
 
     expect(result.eventId).toBeDefined();
     expect(typeof result.sequence).toBe("number");
+
+    const [event] = store.readEvents({ agentId: "test-agent", name: "local_agent.custom" });
+    expect(event?.attributes["local_agent.event_name"]).toBe("custom.test");
+    expect(event?.body).toMatchObject({ name: "custom.test" });
   });
 });

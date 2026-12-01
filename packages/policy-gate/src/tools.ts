@@ -967,7 +967,8 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
     "trace.emit"(input: unknown): { eventId: string; sequence: number } {
       const parsed = traceEmitInputSchema.parse(input);
       const event = store.recordLocalAgentEvent({
-        eventType: "custom" as any,
+        eventType: "custom",
+        name: parsed.name,
         actor: parsed.actor,
         agentId: parsed.agentId,
         requestId: parsed.requestId,

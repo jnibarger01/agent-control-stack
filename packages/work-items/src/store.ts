@@ -867,7 +867,8 @@ export const localAgentEventTypes = [
   "completed",
   "failed",
   "cancelled",
-  "rejected"
+  "rejected",
+  "custom"
 ] as const;
 export type LocalAgentEventType = (typeof localAgentEventTypes)[number];
 
@@ -875,6 +876,7 @@ export interface LocalAgentEventRecord {
   eventType: LocalAgentEventType;
   actor: string;
   agentId: string;
+  name?: string;
   requestId?: string;
   requestHash?: string;
   scope?: string;
@@ -6926,6 +6928,13 @@ export class SqliteWorkItemStore implements WorkItemStore {
         "local_agent.actor": requiredString(input.actor, "actor"),
         "local_agent.event_type": input.eventType
       };
+      if (input.eventType === "custom") {
+        const name = requiredString(input.name ?? "", "name");
+        if (name.length > 128) {
+          throw new ControlStackError("invalid_agent_registration", "name must be at most 128 characters");
+        }
+        attributes["local_agent.event_name"] = name;
+      }
       if (input.requestId) attributes["local_agent.request_id"] = input.requestId;
       if (input.requestHash) attributes["local_agent.request_hash"] = input.requestHash;
       if (input.scope) attributes["local_agent.scope"] = input.scope;
