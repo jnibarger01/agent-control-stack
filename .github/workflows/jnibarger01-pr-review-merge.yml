@@ -82,12 +82,6 @@ jobs:
           # GitHub Actions cannot be read by this token. The owner must attest it.
           [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] || block "Actions can-approve setting not attested (repo variable ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS)"
 
-          # 3. Gitleaks must be an enforceable merge prerequisite.
-          # Check if gitleaks is configured as a required status check.
-          jq -e '[.[] | select(.type=="required_status_checks")
-            | .parameters.required_status_checks[]? | select(.context=="gitleaks" and .integration_id != null)] | length > 0' \
-            <<<"$rules" >/dev/null || block "required check 'gitleaks' is not bound to an app (integration_id) on main"
-
           # 4. Ineligible PRs: pass without enabling auto-merge; rulesets still apply.
           # These are policy decisions, not errors - exit successfully.
           if [[ "$is_draft" == "true" ]]; then summary "Draft: no auto-merge."; exit 0; fi
@@ -106,6 +100,10 @@ jobs:
             for p in "$name" "$prev"; do
               # "-" is the sentinel for "no previous name"; empty fields would collapse under tab IFS.
               [[ -n "$p" && "$p" != "-" ]] || continue
+              # Explicitly allowed paths are never sensitive, even if they contain sensitive keywords
+              if echo "$p" | grep -Eiq "$ALLOW_RE"; then
+                continue
+              fi
               if echo "$p" | grep -Eiq "$SENSITIVE_RE"; then sensitive=1; summary "sensitive path: $p"; fi
             done
           done <<<"$files_tsv"

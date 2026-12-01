@@ -15,8 +15,8 @@ gh api /repos/jnibarger01/agent-control-stack/rulesets/22526882 --jq '.rules[] |
 
 ## Step 2: Apply Update
 ```bash
-# Apply the update
-gh api -X PATCH /repos/jnibarger01/agent-control-stack/rulesets/22526882 --input ruleset-update-payload.json
+# Apply the update using PUT (rulesets API requires PUT for full replacement)
+gh api -X PUT /repos/jnibarger01/agent-control-stack/rulesets/22526882 --input ruleset-update-payload.json
 
 # Verify the update was applied
 gh api /repos/jnibarger01/agent-control-stack/rulesets/22526882 --jq '.rules[] | {type: .type, parameters: .parameters}'
@@ -24,7 +24,7 @@ gh api /repos/jnibarger01/agent-control-stack/rulesets/22526882 --jq '.rules[] |
 
 ## Step 3: Verify Update
 Expected output after update:
-```
+```json
 {
   "type": "required_status_checks",
   "parameters": {
@@ -32,7 +32,7 @@ Expected output after update:
     "required_status_checks": [
       {"context": "check", "integration_id": 15368},
       {"context": "test", "integration_id": 15368},
-      {"context": "gitleaks", "integration_id": 15368}
+      {"context": "GitGuardian Security Checks", "integration_id": 46505}
     ],
     "strict_required_status_checks_policy": false
   }
@@ -71,7 +71,7 @@ gh run watch
 ## Step 5: Rollback Procedure (if issues arise)
 ```bash
 # IMMEDIATELY run rollback if any issues
-gh api -X PATCH /repos/jnibarger01/agent-control-stack/rulesets/22526882 --input rollback-payload.json
+gh api -X PUT /repos/jnibarger01/agent-control-stack/rulesets/22526882 --input rollback-payload.json
 
 # Verify rollback
 gh api /repos/jnibarger01/agent-control-stack/rulesets/22526882 --jq '.rules[] | {type: .type, parameters: .parameters}'

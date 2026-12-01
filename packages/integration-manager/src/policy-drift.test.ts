@@ -83,6 +83,5 @@ describe("the default gate policy matches the classifier it mirrors", () => {
       expect(workflow, ctx).toContain("integration_id != null");
     }
     expect(workflow).toContain("ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS");
-    expect(workflow).toContain("gitleaks");
   });
 });

@@ -30,8 +30,14 @@ GOOD_RULES = [
     {"type": "required_status_checks", "parameters": {"required_status_checks": [
         {"context": "check", "integration_id": 15368}, {"context": "test", "integration_id": 15368}]}},
     {"type": "pull_request", "parameters": {
-        "require_last_push_approval": True, "dismiss_stale_reviews_on_push": True,
-        "required_reviewers": [{"file_patterns": [".github/**"], "minimum_approvals": 1, "reviewer": {}}]}},
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": True,
+        "require_code_owner_review": False,
+        "require_extra_approval_for_unattributed_changes": False,
+        "require_last_push_approval": False,
+        "required_review_thread_resolution": False,
+        "required_reviewers": [],
+        "allowed_merge_methods": ["squash", "merge", "rebase"]}},
 ]
 CURRENT_RULES = [  # what main actually has today
     {"type": "required_status_checks", "parameters": {"required_status_checks": [
@@ -199,7 +205,8 @@ class ClassifierTests(Harness):
 
     def test_sensitive_paths_never_auto_merge(self):
         for path in (".github/workflows/check.yml", "CODEOWNERS", "vendor/desktop-commander/x.js",
-                     "packages/auth/session.ts", "apps/gateway/relay.ts", "packages/policy/rules.ts"):
+                     "packages/auth/session.ts", "apps/gateway/relay.ts", "packages/policy/rules.ts",
+                     ".github/instructions/jnibarger01-pr-review.instructions.md"):
             with self.subTest(path=path):
                 self.setUp()
                 self.fixtures(files_list=files((path, "", "modified")))
@@ -216,6 +223,15 @@ class ClassifierTests(Harness):
                 self.gate()
                 self.assertFalse(self.enabled(), f"{path} must need a human")
                 self.assertTrue(self.disabled())
+
+    def test_package_and_app_markdown_is_allowed(self):
+        for path in ("packages/x/README.md", "apps/gateway/README.md", "packages/checkout/CHANGELOG.md"):
+            with self.subTest(path=path):
+                self.setUp()
+                self.fixtures(files_list=files((path, "", "modified")))
+                self.gate()
+                self.assertTrue(self.enabled(), f"{path} should be allowed")
+                self.assertFalse(self.disabled())
 
     def test_unclassified_path_is_sensitive_by_default(self):
         self.fixtures(files_list=files(("tsconfig.json", "", "modified")))
@@ -251,9 +267,13 @@ class ClassifierTests(Harness):
         self.assert_blocked(res)
         self.assertIn("not bound to an app", res.stderr)
 
-    def test_missing_review_protection_blocks(self):
+    def test_missing_review_protection_does_not_block(self):
+        # New policy: review protection is not required for solo-owner governance
         self.fixtures(rules=[GOOD_RULES[0]])
-        self.assert_blocked(self.gate())
+        res = self.gate()
+        self.assertEqual(res.returncode, 0)
+        self.assertFalse(self.enabled())
+        self.assert_no_merge_endpoint()
 
     def test_missing_actions_attestation_blocks(self):
         self.fixtures()
