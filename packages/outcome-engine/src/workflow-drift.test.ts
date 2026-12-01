@@ -29,7 +29,13 @@ describe("external merge exposure model", () => {
     const jn = workflows.find(({ name }) => name === "jnibarger01-pr-review-merge.yml")?.text ?? "";
     expect(jn).toContain("pull_request_target:");
     expect(jn).not.toMatch(/pull_request:\s*\n/u);
-    expect(jn).not.toMatch(/actions\/checkout[\s\S]*?github\.event\.pull_request\.head/u);
+    const trustedCheckout = jn.match(
+      /- name: Checkout trusted default-branch policy helpers\n(?<step>[\s\S]*?)(?=\n\s+- name:|\n\s*$)/u
+    )?.groups?.step;
+    expect(trustedCheckout).toBeDefined();
+    expect(trustedCheckout).toMatch(/uses:\s*actions\/checkout@v4/u);
+    expect(trustedCheckout).toMatch(/ref:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/u);
+    expect(trustedCheckout).not.toMatch(/github\.event\.pull_request\.head/u);
     expect(jn).not.toMatch(/secrets\./u);
     expect(jn).not.toMatch(/create-github-app-token/u);
     expect(jn).toContain("--match-head-commit");
