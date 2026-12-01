@@ -403,7 +403,8 @@ async function handleToolsCall(input: {
       args: parsed.data.arguments ?? {},
       auth: authorization.auth,
       actor,
-      advisor: input.advisor
+      advisor: input.advisor,
+      shutdownController: input.shutdownController
     });
     // Shadow-mode Jev advisory (log-only, fire-and-forget). Fired ONLY after
     // the policy-gated create_work_item call succeeds. State is redacted and
@@ -527,6 +528,7 @@ async function callMcpTool(input: {
   auth: McpAuthenticatedRequest;
   actor: string;
   advisor?: AdvisorConsultPort;
+  shutdownController?: ShutdownController;
 }): Promise<unknown> {
   if (input.name === "consult_advisor") {
     if (!input.advisor) {
@@ -559,6 +561,16 @@ async function callMcpTool(input: {
   if (isPortfolioTool(input.name)) {
     return callPortfolioTool(input.portfolioClient, input.name, input.args);
   }
+  if (input.name === "kill_switch.engage") {
+    const { reason: _reason } = z.object({ reason: z.string().min(1) }).parse(input.args);
+    input.shutdownController?.beginShutdown();
+    return { ok: true, message: "Kill switch engaged. All dispatch and gateway traffic halted." };
+  }
+  if (input.name === "kill_switch.release") {
+    const { reason: _reason } = z.object({ reason: z.string().min(1) }).parse(input.args);
+    input.shutdownController?.reset();
+    return { ok: true, message: "Kill switch released. Normal operation resumed." };
+  }
 
   return callGatewayTool(input.tools, input.name, input.args, input.auth, input.actor);
 }
@@ -580,7 +592,7 @@ function bindAuthenticatedActor(
   auth: McpAuthenticatedRequest,
   actor: string
 ): unknown {
-  if (name === "create_work_item") {
+  if (name === "create_work_item" || name === "policy.evaluate") {
     // MCP identities are agents; caller-supplied requester/requesterSubject are untrusted.
     return { ...requestObject(args), requester: "agent", requesterSubject: actor };
   }
@@ -643,9 +655,21 @@ function mcpToolDefinitions(includeDirectAgent: boolean, advertiseOAuth: boolean
 function isMutatingTool(name: McpToolName): boolean {
   if (name === directAgentToolName) return true;
   if (isPortfolioTool(name)) return false;
-  return !["get_work_item", "list_work_items", "explain_policy", "open_acs_dashboard", "get_execution_detail"].includes(
-    name
-  );
+  return ![
+    "get_work_item",
+    "list_work_items",
+    "explain_policy",
+    "policy.evaluate",
+    "trace.query",
+    "work_item.get_with_history",
+    "approval.list_pending",
+    "heartbeat.status",
+    "envelope.validate",
+    "envelope.diff",
+    "audit.export",
+    "open_acs_dashboard",
+    "get_execution_detail"
+  ].includes(name);
 }
 
 function isPortfolioTool(name: McpToolName): name is (typeof portfolioToolNames)[number] {

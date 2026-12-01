@@ -7,6 +7,39 @@ import { buildGateway } from "./server.js";
 const auth = { token: "t", actor: "user" };
 
 describe("gateway MCP edge hardening", () => {
+  it("policy.evaluate is advertised and dry-runs without writing a work item", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "acs-policy-mcp-"));
+    const app = buildGateway({
+      dbPath: join(dir, "control.db"), logger: false, auth,
+      mcpAuth: { localBearerToken: "mcp-token" }
+    });
+    const headers = { authorization: "Bearer mcp-token" };
+    const draft = {
+      title: "Preview", intent: "read a file", requester: "user",
+      target: { cwd: "/repo" },
+      requestedActions: [{ kind: "fs.read", description: "read", params: { paths: ["README.md"] } }],
+      risk: "low", dry_run: true
+    };
+    try {
+      const list = await app.inject({ method: "POST", url: "/mcp", headers,
+        payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
+      expect(list.statusCode, list.body).toBe(200);
+      expect(list.json().result.tools.map((tool: { name: string }) => tool.name)).toContain("policy.evaluate");
+      const preview = await app.inject({ method: "POST", url: "/mcp", headers,
+        payload: { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "policy.evaluate", arguments: draft } } });
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(preview.json().result.structuredContent.outcome).toBe("auto_admitted");
+      const items = await app.inject({ method: "POST", url: "/mcp", headers,
+        payload: { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_work_items", arguments: {} } } });
+      expect(items.json().result.structuredContent).toEqual({ result: [] });
+      const invalid = await app.inject({ method: "POST", url: "/mcp", headers,
+        payload: { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "policy.evaluate", arguments: { ...draft, dry_run: false } } } });
+      expect(invalid.statusCode).toBe(400);
+    } finally {
+      await app.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it("returns 405 with Allow POST for GET /mcp", async () => {
     const dir = mkdtempSync(join(tmpdir(), "acs-mcp-"));
     const app = buildGateway({

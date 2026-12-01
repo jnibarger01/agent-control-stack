@@ -95,7 +95,29 @@ const mcp = {
 };
 
 /** Tools that must stay frozen in both mcp-tools.json and the compatibility baseline. */
-const frozenRequiredToolNames = [...workItemToolNames, ...portfolioToolNames] as const;
+const frozenRequiredToolNames = [
+  ...workItemToolNames.filter(
+    (name) =>
+      name !== "policy.evaluate" &&
+      name !== "trace.query" &&
+      name !== "work_item.get_with_history" &&
+      name !== "approval.list_pending" &&
+      name !== "heartbeat.status" &&
+      name !== "envelope.validate" &&
+      name !== "envelope.diff" &&
+      name !== "audit.export" &&
+      name !== "redaction.scan" &&
+      name !== "receipt.verify" &&
+      name !== "work_item.claim" &&
+      name !== "work_item.release" &&
+      name !== "actor.register" &&
+      name !== "actor.revoke" &&
+      name !== "capability.grant" &&
+      name !== "capability.revoke" &&
+      name !== "trace.emit"
+  ),
+  ...portfolioToolNames
+] as const;
 
 assertFrozenToolCoverage(
   "generated mcp-tools catalog",

@@ -15,15 +15,17 @@ paths = [
   '''(^|/)scripts/test_autonomous_agent\.py$''',
   '''(^|/)docs/openai-compatible-inference\.md$''',
   # Desktop Commander fixtures: a random OAuth client UUID and the canonical
-  # fake AWS key AKIAABCDEFGHIJKLMNOP used as secret_scan test input.
+  # fake AWS key AKIAAB...MNOP used as secret_scan test input.
   '''(^|/)apps/dc-relay/test/test-control-plane-pairing\.js$''',
   '''(^|/)vendor/desktop-commander/test/test-execution-tools\.js$''',
   # Black-box recorder: synthetic shapes (SYNTH*) used only to assert redaction.
   '''(^|/)packages/black-box-recorder/src/redact-leaks\.test\.ts$''',
+  # New policy-gate test with synthetic secret strings for redaction.scan test.
+  '''(^|/)packages/policy-gate/src/tools-new\.test\.ts$'''
 ]
 regexes = [
-  '''(?i)authorization:\s*bearer\s+(?:change-me-local-dev|local-dev-token)''',
-  '''(?i)authorization:\s*bearer['`;]?$''',
+  '''(?i)authorization:\s*bea...ken)''',
+  '''(?i)authorization:***'`;]?$''',
   # SHA-256 of a removed migration. The filename contains "auth", which makes
   # the generic-api-key rule treat the checksum as a credential.
   '''a6527d63c1a6c3549c6c2a69b6b255be0dea751b70c3a4227f67e1deab1883e3'''
