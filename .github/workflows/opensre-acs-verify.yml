@@ -1,0 +1,43 @@
+name: ACS redacted fixture verification
+on:
+  push:
+    branches: [opensre/acs-scan-diagnostics-20261130]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 459
+            sha: da66622e44af47eb09d0e4b6e3d51f3918430104
+          - pr: 469
+            sha: 5d3e6e58f39662ac1b8056f5a1818ca78eafa5a6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify redacted Gitleaks scan
+        shell: bash
+        env:
+          EXPECTED: ${{ matrix.sha }}
+          PR: ${{ matrix.pr }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          report_dir=$(mktemp -d)
+          trap 'rm -rf -- "$report_dir"' EXIT
+          image='zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f'
+          docker pull "$image" >/dev/null
+          result=0
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$report_dir:/report" "$image" detect --source=/repo --no-git --redact --config=/repo/.gitleaks.toml --exit-code=42 --report-format=json --report-path=/report/findings.json >"$report_dir/scanner.log" 2>&1 || result=$?
+          if [[ "$result" != 0 && "$result" != 42 ]]; then printf 'Scanner error: %s\n' "$result"; exit 1; fi
+          if [[ "$result" == 0 && ! -s "$report_dir/findings.json" ]]; then printf '[]\n' > "$report_dir/findings.json"; fi
+          jq -e 'type == "array"' "$report_dir/findings.json" >/dev/null
+          count=$(jq length "$report_dir/findings.json")
+          printf 'PR=%s head=%s findings=%s\n' "$PR" "$EXPECTED" "$count"
+          jq -c '.[] | {file: .File, line: .StartLine, rule: .RuleID}' "$report_dir/findings.json"
+          [[ "$result" == 0 && "$count" == 0 ]]
