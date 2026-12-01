@@ -283,6 +283,10 @@ test('owner approval: Jace Auth sign-in, explicit consent page, verified (iss, s
     const done = await postDecision(gw, session, { user_code: dc.user_code, csrf: c.csrf, binding: c.binding, decision: 'approve' });
     assert.equal(done.status, 200);
     assert.ok(!cookieFrom(done, 'jc_owner_session'), 'session is single-use (cleared after the decision)');
+    const second = await startEnrollment(gw, genKeypair(), 'second-device');
+    const reused = await postDecision(gw, session, { user_code: second.user_code, csrf: c.csrf, binding: c.binding, decision: 'approve' });
+    assert.equal(reused.status, 401, 'replaying the old sealed cookie cannot approve another enrollment');
+    assert.equal((await (await pollOnce(gw, genKeypair(), second)).json()).error, 'authorization_pending');
 
     const poll = await pollOnce(gw, kp, dc);
     assert.equal(poll.status, 200);
@@ -559,6 +563,45 @@ test('owner consent leaves the Bearer authorization-code flow (ChatGPT/Claude st
     });
     assert.equal(cli.status, 403);
     assert.match(await cli.text(), /owner sign-in/i);
+  } finally { gw.close(); op.close(); gw.cleanup(); }
+});
+
+test('enabling owner consent after a legacy DPoP authorization code was issued still blocks redemption', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jca2-owner-policy-recheck-'));
+  const op = await startOp();
+  const kp = genKeypair();
+  let gw = await bootGateway({ dir });
+  try {
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = b64u(crypto.createHash('sha256').update(verifier).digest());
+    const redirect = 'http://127.0.0.1:43210/callback';
+    const consent = await fetch(`${gw.base}/authorize/consent`, {
+      method: 'POST', headers: FORM, redirect: 'manual',
+      body: new URLSearchParams({ client_id: 'jace-commander-cli', redirect_uri: redirect, response_type: 'code', scope: 'mcp', state: 'policy-recheck', code_challenge: challenge, code_challenge_method: 'S256', resource: JC_RESOURCE, dpop_jkt: kp.jkt, passphrase: PASS }).toString(),
+    });
+    assert.equal(consent.status, 302);
+    const code = new URL(consent.headers.get('location')).searchParams.get('code');
+    assert.ok(code);
+    gw.close();
+    gw = await bootGateway({ dir, env: oidcEnv(op) });
+    const token = await dpopPost(gw, '/jc/oauth/token', kp, {
+      grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirect,
+      client_id: 'jace-commander-cli', resource: JC_RESOURCE,
+    });
+    assert.equal(token.status, 400);
+    assert.equal((await token.json()).error, 'invalid_grant');
+  } finally { gw.close(); op.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('device authorization rejects a missing DPoP key binding for the CLI client', async () => {
+  const op = await startOp(); const gw = await bootGateway({ env: oidcEnv(op) });
+  try {
+    const res = await fetch(`${gw.base}/jc/oauth/device/code`, {
+      method: 'POST', headers: FORM,
+      body: new URLSearchParams({ client_id: 'jace-commander-cli', scope: 'mcp' }).toString(),
+    });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, 'invalid_request');
   } finally { gw.close(); op.close(); gw.cleanup(); }
 });
 

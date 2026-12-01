@@ -65,7 +65,7 @@ function recoveryAad({ deviceId, family, cnfJkt, oldTokenHash, requestId }) {
   return `${deviceId || ''}|${family}|${cnfJkt}|${oldTokenHash}|${requestId}`;
 }
 
-export function createGatewayStore(dbPath, { signingKey = '', recoveryKey = '' } = {}) {
+export function createGatewayStore(dbPath, { signingKey = '', recoveryKey = '', maxDeviceCodes = 10_000 } = {}) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(dbPath);
   try {
@@ -150,6 +150,12 @@ export function createGatewayStore(dbPath, { signingKey = '', recoveryKey = '' }
       successor_hash TEXT,
       recovery_blob TEXT,
       recovery_expires_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS jc_owner_sessions (
+      sid_hash TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL,
+      consumed_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_jc_rt_family ON jc_refresh_tokens(family);
     CREATE INDEX IF NOT EXISTS idx_jc_rt_device ON jc_refresh_tokens(device_id);
@@ -498,6 +504,36 @@ export function createGatewayStore(dbPath, { signingKey = '', recoveryKey = '' }
     return Boolean(row);
   }
 
+  function refreshClientId(refreshToken) {
+    if (typeof refreshToken !== 'string' || !refreshToken) return null;
+    const row = db.prepare('SELECT client_id FROM jc_refresh_tokens WHERE token_hash = ? LIMIT 1')
+      .get(sha256B64u(refreshToken));
+    return row?.client_id ?? null;
+  }
+
+  function registerOwnerSession(sid, expiresAt, nowSec = Math.floor(Date.now() / 1000)) {
+    if (typeof sid !== 'string' || !sid || !Number.isInteger(expiresAt) || expiresAt <= nowSec) return false;
+    return withImmediateTx(() => {
+      db.prepare('DELETE FROM jc_owner_sessions WHERE expires_at < ? OR consumed_at IS NOT NULL').run(nowSec);
+      db.prepare('INSERT INTO jc_owner_sessions (sid_hash, expires_at, consumed_at) VALUES (?, ?, NULL)')
+        .run(sha256B64u(sid), expiresAt);
+      return true;
+    });
+  }
+
+  function isOwnerSessionActive(sid, nowSec = Math.floor(Date.now() / 1000)) {
+    if (typeof sid !== 'string' || !sid) return false;
+    return Boolean(db.prepare('SELECT 1 AS hit FROM jc_owner_sessions WHERE sid_hash = ? AND expires_at >= ? AND consumed_at IS NULL')
+      .get(sha256B64u(sid), nowSec));
+  }
+
+  function consumeOwnerSession(sid, nowSec = Math.floor(Date.now() / 1000)) {
+    if (typeof sid !== 'string' || !sid) return false;
+    return withImmediateTx(() => db.prepare(
+      'UPDATE jc_owner_sessions SET consumed_at = ? WHERE sid_hash = ? AND expires_at >= ? AND consumed_at IS NULL',
+    ).run(nowSec, sha256B64u(sid), nowSec).changes === 1);
+  }
+
   function createDeviceCode({
     deviceCode,
     userCode,
@@ -511,23 +547,31 @@ export function createGatewayStore(dbPath, { signingKey = '', recoveryKey = '' }
     expiresAt,
     nowSec,
   }) {
-    db.prepare(
-      `INSERT INTO jc_device_codes
-       (device_code_hash, user_code_hash, client_id, scope, resource, issuer, dpop_jkt, device_name, status, interval_s, last_poll_ms, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 0, ?, ?)`,
-    ).run(
-      sha256B64u(deviceCode),
-      sha256B64u(normalizeUserCode(userCode)),
-      clientId,
-      scope,
-      resource,
-      issuer,
-      dpopJkt || null,
-      deviceName || null,
-      intervalS,
-      expiresAt,
-      nowSec,
-    );
+    return withImmediateTx(() => {
+      // Device authorization is an unauthenticated public endpoint. Keep its persistent state bounded,
+      // while pruning only records that can no longer be used (expired or already consumed).
+      db.prepare("DELETE FROM jc_device_codes WHERE expires_at < ? OR status = 'consumed'").run(nowSec);
+      const active = db.prepare('SELECT COUNT(*) AS count FROM jc_device_codes WHERE expires_at >= ?').get(nowSec).count;
+      if (active >= maxDeviceCodes) return { ok: false, reason: 'capacity' };
+      db.prepare(
+        `INSERT INTO jc_device_codes
+         (device_code_hash, user_code_hash, client_id, scope, resource, issuer, dpop_jkt, device_name, status, interval_s, last_poll_ms, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 0, ?, ?)`,
+      ).run(
+        sha256B64u(deviceCode),
+        sha256B64u(normalizeUserCode(userCode)),
+        clientId,
+        scope,
+        resource,
+        issuer,
+        dpopJkt || null,
+        deviceName || null,
+        intervalS,
+        expiresAt,
+        nowSec,
+      );
+      return { ok: true };
+    });
   }
 
   function decideDeviceCode({ userCode, decision, sub, nowSec, ownerIss = null, ownerSub = null }) {
@@ -546,7 +590,7 @@ export function createGatewayStore(dbPath, { signingKey = '', recoveryKey = '' }
     });
   }
 
-  function pollDeviceCode({ deviceCode, clientId, dpopJkt, nowMs = Date.now() }) {
+  function pollDeviceCode({ deviceCode, clientId, dpopJkt, requireDpop = false, nowMs = Date.now() }) {
     const nowSec = Math.floor(nowMs / 1000);
     const hash = sha256B64u(deviceCode);
     return withImmediateTx(() => {
@@ -578,7 +622,7 @@ export function createGatewayStore(dbPath, { signingKey = '', recoveryKey = '' }
       if (row.status !== 'approved') {
         return { ok: false, error: 'invalid_grant' };
       }
-      if (row.dpop_jkt && row.dpop_jkt !== dpopJkt) {
+      if ((requireDpop && !row.dpop_jkt) || (row.dpop_jkt && row.dpop_jkt !== dpopJkt)) {
         return { ok: false, error: 'invalid_grant', description: 'dpop_jkt mismatch' };
       }
 
@@ -678,6 +722,10 @@ export function createGatewayStore(dbPath, { signingKey = '', recoveryKey = '' }
     issueDpopGrant,
     rotateDpopRefresh,
     hasRefreshToken,
+    refreshClientId,
+    registerOwnerSession,
+    isOwnerSessionActive,
+    consumeOwnerSession,
     createDeviceCode,
     decideDeviceCode,
     pollDeviceCode,

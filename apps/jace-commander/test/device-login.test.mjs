@@ -32,11 +32,11 @@ function parseDpop(token) {
   return { header, payload, jkt: computeJwkThumbprint(header.jwk) };
 }
 
-function fakeAcs({ pendingPolls = 2, finalError } = {}) {
+function fakeAcs({ pendingPolls = 2, finalError, nonceChallengeFirst = false } = {}) {
   let publicKeyPem;
   let polls = 0;
   const calls = [];
-  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const json = (status, body, extraHeaders = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...extraHeaders } });
   const fetchImpl = async (url, init) => {
     const body = JSON.parse(init.body);
     const headers = init.headers ?? {};
@@ -51,6 +51,11 @@ function fakeAcs({ pendingPolls = 2, finalError } = {}) {
       if (!valid) return json(400, { error: 'invalid_grant' });
       parseDpop(headers.DPoP ?? headers.dpop);
       polls += 1;
+      if (nonceChallengeFirst && polls === 1) return json(400, { error: 'use_dpop_nonce' }, { 'DPoP-Nonce': 'nonce-one' });
+      if (nonceChallengeFirst && polls === 2) {
+        const [h, p] = String(headers.DPoP ?? headers.dpop).split('.');
+        assert.equal(JSON.parse(Buffer.from(p, 'base64url').toString('utf8')).nonce, 'nonce-one');
+      }
       if (polls <= pendingPolls) return json(400, { error: polls === 1 ? 'slow_down' : 'authorization_pending' });
       if (finalError) return json(400, { error: finalError });
       return json(200, { access_token: 'at-1', token_type: 'DPoP', expires_in: 900, refresh_token: 'rt-1', scope: 'acs:device', device_id: 'dev-1', principal: 'jace' });
@@ -84,6 +89,16 @@ await test('device flow: prompt, slow_down backoff, pending, success with valid 
   assert.equal(fs.existsSync(path.join(tmp, 'device-key.pem')), false, 'device-key.pem must not be left in plaintext');
   const rawMeta = fs.readFileSync(credentialsPath(tmp), 'utf8');
   assert.doesNotMatch(rawMeta, /at-1|rt-1|BEGIN PRIVATE KEY/);
+});
+
+await test('device flow retries a DPoP nonce challenge before ending authorization polling', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-login-nonce-'));
+  const acs = fakeAcs({ pendingPolls: 0, nonceChallengeFirst: true });
+  const creds = await deviceLogin({ acsUrl: ACS, stateDir: dir, env: headlessEnv, fetchImpl: acs.fetchImpl, sleep: async () => {} });
+  assert.equal(creds.accessToken, 'at-1');
+  const polls = acs.calls.filter((call) => call.url === `${ACS}/oauth/token` && call.body.grant_type === 'urn:ietf:params:oauth:grant-type:device_code');
+  assert.equal(polls.length, 2, 'one nonce challenge is retried with a fresh proof');
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 await test('denied authorization surfaces the ACS error and stores nothing new', async () => {

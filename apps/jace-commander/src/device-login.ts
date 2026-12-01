@@ -138,7 +138,7 @@ async function postJson(
   url: string,
   body: Record<string, unknown>,
   extraHeaders: Record<string, string> = {},
-): Promise<{ status: number; json: Record<string, unknown> }> {
+): Promise<{ status: number; json: Record<string, unknown>; headers: Headers }> {
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json', ...extraHeaders },
@@ -152,7 +152,7 @@ async function postJson(
   } catch {
     // leave empty; callers treat as protocol error
   }
-  return { status: response.status, json };
+  return { status: response.status, json, headers: response.headers };
 }
 
 function readAcsMetadata(stateDir: string): StoredAcsMetadata | undefined {
@@ -246,26 +246,35 @@ export async function deviceLogin(options: DeviceLoginOptions): Promise<StoredCr
   const deadline = now() + expiresIn * 1000;
   const proof = deviceCodeProof(keyPair.privateKey, deviceCode);
   const tokenUrl = `${acsUrl}/oauth/token`;
+  let dpopNonce: string | undefined;
   while (now() < deadline) {
     await sleep(interval * 1000);
-    const dpop = createDpopProof({
-      privateKey: keyPair.privateKey,
-      publicJwk: keyPair.publicJwk,
-      htm: 'POST',
-      htu: tokenUrl,
-      nowMs: now(),
-    });
-    const token = await postJson(
-      fetchImpl,
-      tokenUrl,
-      {
+    const poll = async (nonce?: string) => postJson(
+      fetchImpl, tokenUrl, {
         grant_type: DEVICE_GRANT,
         client_id: clientId,
         device_code: deviceCode,
         device_signature: proof,
       },
-      { DPoP: dpop },
+      { DPoP: createDpopProof({
+        privateKey: keyPair.privateKey,
+        publicJwk: keyPair.publicJwk,
+        htm: 'POST',
+        htu: tokenUrl,
+        nonce,
+        nowMs: now(),
+      }) },
     );
+    let token = await poll(dpopNonce);
+    const challenge = token.json.error === 'use_dpop_nonce'
+      || /\bDPoP\b/i.test(token.headers.get('WWW-Authenticate') ?? '')
+        && /\berror\s*=\s*"?use_dpop_nonce"?/i.test(token.headers.get('WWW-Authenticate') ?? '');
+    const challengeNonce = token.headers.get('DPoP-Nonce')?.trim() || undefined;
+    if (challenge && challengeNonce) {
+      dpopNonce = challengeNonce;
+      token = await poll(dpopNonce);
+    }
+    dpopNonce = token.headers.get('DPoP-Nonce')?.trim() || dpopNonce;
     if (token.status === 200) {
       if (typeof token.json.access_token !== 'string' || !token.json.access_token) {
         throw new Error('ACS token response missing access_token');

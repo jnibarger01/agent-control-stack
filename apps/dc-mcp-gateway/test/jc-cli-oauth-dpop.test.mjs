@@ -263,6 +263,50 @@ test('AS metadata advertises DPoP algorithms and device_authorization_endpoint; 
   } finally { gw.close(); }
 });
 
+test('DPoP refresh requires authentication for confidential clients', async () => {
+  const clientId = 'confidential-jc-test';
+  const clientSecret = crypto.randomBytes(32).toString('base64url');
+  const redirect = 'https://app.test/cb';
+  const gw = await bootGateway({ extraClients: {
+    [clientId]: {
+      client_name: 'confidential test client',
+      redirect_uris: [redirect],
+      grant_types: ['authorization_code', 'refresh_token'],
+      token_endpoint_auth_method: 'client_secret_post',
+      client_secret: clientSecret,
+      oauth_lane: 'jc',
+      scope: 'mcp',
+      require_dpop: true,
+    },
+  } });
+  try {
+    const kp = genKeypair();
+    const { verifier, challenge } = pkce();
+    const consent = await fetch(`${gw.base}/authorize/consent`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, redirect: 'manual',
+      body: new URLSearchParams({ client_id: clientId, redirect_uri: redirect, response_type: 'code', scope: 'mcp', state: 's', code_challenge: challenge, code_challenge_method: 'S256', resource: JC_RESOURCE, dpop_jkt: kp.jkt, passphrase: PASS }).toString(),
+    });
+    assert.equal(consent.status, 302);
+    const code = new URL(consent.headers.get('location')).searchParams.get('code');
+    const exchange = await dpopTokenPost(gw.base, '/jc/oauth/token', kp, {
+      grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirect,
+      client_id: clientId, client_secret: clientSecret, resource: JC_RESOURCE,
+    });
+    assert.equal(exchange.res.status, 200, await exchange.res.clone().text());
+    const tokens = await exchange.res.json();
+    const unauthenticated = await dpopTokenPost(gw.base, '/jc/oauth/token', kp, {
+      grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId, resource: JC_RESOURCE,
+    });
+    assert.equal(unauthenticated.res.status, 401);
+    assert.equal((await unauthenticated.res.json()).error, 'invalid_client');
+    const authenticated = await dpopTokenPost(gw.base, '/jc/oauth/token', kp, {
+      grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId,
+      client_secret: clientSecret, resource: JC_RESOURCE,
+    });
+    assert.equal(authenticated.res.status, 200, await authenticated.res.clone().text());
+  } finally { gw.close(); }
+});
+
 test('jace-commander-cli policy enforces loopback, state, S256, jc lane, dpop_jkt match, and no Bearer downgrade', async () => {
   const gw = await bootGateway();
   try {

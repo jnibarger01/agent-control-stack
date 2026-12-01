@@ -92,8 +92,11 @@ async function readLimited(res) {
   return text;
 }
 
-export function createOwnerConsent({ config, publicOrigin, signingKey, fetchImpl = fetch, nowSec = () => Math.floor(Date.now() / 1000) }) {
+export function createOwnerConsent({ config, publicOrigin, signingKey, registerSession, isSessionActive, consumeSession, fetchImpl = fetch, nowSec = () => Math.floor(Date.now() / 1000) }) {
   if (!config?.enabled) throw new Error('owner consent not enabled');
+  if (![registerSession, isSessionActive, consumeSession].every((fn) => typeof fn === 'function')) {
+    throw new Error('owner consent requires server-side session storage');
+  }
   const secureCookies = new URL(publicOrigin).protocol === 'https:';
   const redirectUri = `${publicOrigin}/jc/device/callback`;
   const cookieKey = Buffer.from(
@@ -274,6 +277,7 @@ export function createOwnerConsent({ config, publicOrigin, signingKey, fetchImpl
         if (!isAllowed(identity.iss, identity.sub)) return reject(403, 'not_allowed');
         const sid = b64u(crypto.randomBytes(16));
         const session = { sid, iss: identity.iss, sub: identity.sub, csrf: b64u(crypto.randomBytes(24)), exp: nowSec() + SESSION_TTL_S };
+        if (!registerSession(sid, session.exp, nowSec())) return reject(502, 'session_storage');
         return {
           ok: true,
           userCode: typeof tx.uc === 'string' ? tx.uc : null,
@@ -291,7 +295,13 @@ export function createOwnerConsent({ config, publicOrigin, signingKey, fetchImpl
       if (!s || typeof s.exp !== 'number' || s.exp < nowSec()) return null;
       if (typeof s.sid !== 'string' || typeof s.csrf !== 'string' || typeof s.iss !== 'string' || typeof s.sub !== 'string') return null;
       if (!isAllowed(s.iss, s.sub)) return null;
+      if (!isSessionActive(s.sid, nowSec())) return null;
       return s;
+    },
+
+    /** Atomically consume the verified session; one login can authorize only one decision. */
+    consumeSession(session, currentTime = nowSec()) {
+      return Boolean(session && typeof session.sid === 'string' && consumeSession(session.sid, currentTime));
     },
 
     /**

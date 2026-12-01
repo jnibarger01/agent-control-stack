@@ -113,9 +113,7 @@ const PUBLIC_ORIGIN_CANONICAL = new URL(PUBLIC_ORIGIN).origin;
 let OWNER_OIDC_CFG;
 try { OWNER_OIDC_CFG = ownerOidcConfigFromEnv(process.env, { testMode: EDGE_TEST_MODE }); }
 catch (err) { console.error(`gateway: owner OIDC consent misconfigured: ${err.message}; refusing to start`); process.exit(1); }
-const ownerConsent = OWNER_OIDC_CFG.enabled && JC.enabled
-  ? createOwnerConsent({ config: OWNER_OIDC_CFG, publicOrigin: PUBLIC_ORIGIN_CANONICAL, signingKey: SIGNING_KEY })
-  : null;
+let ownerConsent = null;
 // Failed-approval throttles. Keys identify a caller (owner session id); the legacy passphrase path has no caller identity
 // (the ingress strips X-Forwarded-*), so it only slows repeated failures and never locks anyone out.
 const ownerDecisionThrottle = createFailureThrottle({ max: 5, windowMs: 5 * 60_000, maxKeys: 1000 });
@@ -132,6 +130,16 @@ const gatewayStore = createGatewayStore(path.join(DATA_DIR, 'gateway.db'), {
   signingKey: SIGNING_KEY,
   recoveryKey: JC_REFRESH_RECOVERY_KEY,
 });
+ownerConsent = OWNER_OIDC_CFG.enabled && JC.enabled
+  ? createOwnerConsent({
+      config: OWNER_OIDC_CFG,
+      publicOrigin: PUBLIC_ORIGIN_CANONICAL,
+      signingKey: SIGNING_KEY,
+      registerSession: (sid, expiresAt, t) => gatewayStore.registerOwnerSession(sid, expiresAt, t),
+      isSessionActive: (sid, t) => gatewayStore.isOwnerSessionActive(sid, t),
+      consumeSession: (sid, t) => gatewayStore.consumeOwnerSession(sid, t),
+    })
+  : null;
 const dpopNonces = createNonceManager({ signingKey: SIGNING_KEY });
 
 const META = {
@@ -646,6 +654,11 @@ async function handleToken(req, res, body, laneHint = null, pathname = '/token')
     const peek = code ? gatewayStore.peekAuthCode(code, now()) : null;
     if (!peek) return jsonError(res, 400, 'invalid_grant', 'unknown or expired code');
     const peekClient = await resolveClient(client_id || peek.client_id);
+    // Recheck enrollment policy at redemption, not only when the browser form was issued. A code
+    // authorized before owner consent was enabled must not become a way around the new policy.
+    if (legacyEnrollmentRefused(peekClient, peek.dpop_jkt || undefined)) {
+      return jsonError(res, 400, 'invalid_grant', 'device enrollment requires owner sign-in; use the device login flow');
+    }
     const dpopRequired = Boolean(peekClient?.require_dpop || peek.dpop_jkt);
     const dpopPresent = typeof req.headers['dpop'] === 'string' && req.headers['dpop'].trim().length > 0;
     let dpopRes = null;
@@ -734,8 +747,15 @@ async function handleToken(req, res, body, laneHint = null, pathname = '/token')
   }
   if (grant_type === 'refresh_token') {
     const isDpopStoreToken = gatewayStore.hasRefreshToken(refresh_token);
-    const reqClient = client_id ? await resolveClient(client_id) : null;
+    const storedClientId = isDpopStoreToken ? gatewayStore.refreshClientId(refresh_token) : null;
+    const reqClient = (client_id || storedClientId) ? await resolveClient(client_id || storedClientId) : null;
     if (isDpopStoreToken || reqClient?.require_dpop) {
+      if (isDpopStoreToken && (!reqClient || (client_id && client_id !== storedClientId))) {
+        return jsonError(res, 400, 'invalid_grant', 'invalid refresh token');
+      }
+      if (reqClient?.client_secret && (!client_id || !equalSecrets(reqClient.client_secret, client_secret))) {
+        return jsonError(res, 401, 'invalid_client', 'client auth failed');
+      }
       const dpopRes = verifyRequestDpop(req, pathname, { required: true });
       if (!dpopRes.ok) {
         if (dpopRes.reason === 'use_dpop_nonce') return sendUseDpopNonce(res, dpopRes.freshNonce, true);
@@ -828,6 +848,7 @@ async function handleToken(req, res, body, laneHint = null, pathname = '/token')
       deviceCode: device_code,
       clientId: client_id,
       dpopJkt: dpopRes.jkt,
+      requireDpop: Boolean(client.require_dpop),
       nowMs: Date.now(),
     });
     if (!poll.ok) {
@@ -903,13 +924,14 @@ async function handleDeviceCode(req, res, body) {
   if (reqScope.length === 0) return jsonError(res, 400, 'invalid_scope', 'no permitted scope requested');
   const dpopJkt = typeof p.dpop_jkt === 'string' && p.dpop_jkt.length > 0 ? p.dpop_jkt : null;
   if (dpopJkt && !isValidJkt(dpopJkt)) return jsonError(res, 400, 'invalid_request', 'malformed dpop_jkt');
+  if (client.require_dpop && !dpopJkt) return jsonError(res, 400, 'invalid_request', 'dpop_jkt required for this client');
   const deviceName = typeof p.device_name === 'string'
     ? p.device_name.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 64) || null
     : null;
   const deviceCode = randId();
   const userCode = randomUserCode();
   const t = now();
-  gatewayStore.createDeviceCode({
+  const created = gatewayStore.createDeviceCode({
     deviceCode,
     userCode,
     clientId,
@@ -922,6 +944,7 @@ async function handleDeviceCode(req, res, body) {
     expiresAt: t + DEVICE_CODE_TTL_S,
     nowSec: t,
   });
+  if (!created?.ok) return jsonError(res, 503, 'temporarily_unavailable', 'device authorization capacity reached', { 'Retry-After': '30' });
   const verificationUri = `${PUBLIC_ORIGIN_CANONICAL}/jc/device`;
   return send(res, 200, {
     device_code: deviceCode,
@@ -1068,6 +1091,9 @@ async function handleOwnerDeviceDecision(req, res, body) {
   const expected = ownerConsent.bindingFor(session, pending.userCodeHash, pending.createdAt);
   if (typeof p.binding !== 'string' || !safeEqual(p.binding, expected)) {
     return refuse(403, 'This approval was not issued for this session and code. Reload the page from your terminal link.');
+  }
+  if (!ownerConsent.consumeSession(session, now())) {
+    return ownerHtml(res, 401, messagePage('Sign-in session has already been used. Open the link from your terminal again.'), { 'Set-Cookie': ownerConsent.clearSessionCookie() });
   }
   const result = gatewayStore.decideDeviceCode({
     userCode, decision: p.decision, sub: 'jacen', ownerIss: session.iss, ownerSub: session.sub, nowSec: now(),

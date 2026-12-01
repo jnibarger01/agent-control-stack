@@ -63,10 +63,10 @@ function signProof({
   return `${h}.${p}.${b64u(sig)}`;
 }
 
-function makeTempStore(t) {
+function makeTempStore(t, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dpop-store-'));
   const dbPath = path.join(dir, 'gateway.db');
-  const store = createGatewayStore(dbPath);
+  const store = createGatewayStore(dbPath, options);
   t.after(() => {
     try {
       store.close();
@@ -77,6 +77,21 @@ function makeTempStore(t) {
   });
   return { dir, dbPath, store };
 }
+
+test('device-code storage is bounded and required DPoP clients cannot redeem an unbound legacy code', (t) => {
+  const { store } = makeTempStore(t, { maxDeviceCodes: 1 });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const base = {
+    clientId: 'cli', scope: 'mcp', resource: 'https://gw.test/jc/mcp', issuer: 'https://gw.test/jc',
+    intervalS: 5, expiresAt: nowSec + 600, nowSec,
+  };
+  assert.deepEqual(store.createDeviceCode({ ...base, deviceCode: 'code-one', userCode: 'AAAA-BBBB' }), { ok: true });
+  assert.deepEqual(store.createDeviceCode({ ...base, deviceCode: 'code-two', userCode: 'CCCC-DDDD' }), { ok: false, reason: 'capacity' });
+  assert.equal(store.decideDeviceCode({ userCode: 'AAAA-BBBB', decision: 'approve', sub: 'owner', nowSec }).ok, true);
+  const unbound = store.pollDeviceCode({ deviceCode: 'code-one', clientId: 'cli', dpopJkt: 'proof-key', requireDpop: true, nowMs: nowSec * 1000 });
+  assert.deepEqual(unbound, { ok: false, error: 'invalid_grant', description: 'dpop_jkt mismatch' });
+  assert.deepEqual(store.createDeviceCode({ ...base, deviceCode: 'code-three', userCode: 'EEEE-FFFF', nowSec: nowSec + 601, expiresAt: nowSec + 1201 }), { ok: true });
+});
 
 test('RFC 7638 thumbprint + EdDSA and ES256 DPoP proofs verify and persist jti across reopen', (t) => {
   const { dbPath, store } = makeTempStore(t);
