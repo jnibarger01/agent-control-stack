@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { jcChildEnv } from './child-env.js';
-import { containJcPath, type JcFsPolicy } from './filesystem.js';
+import { containJcWritePath, type JcFsPolicy } from './filesystem.js';
 import { IntegrationError } from './integrations.js';
 
 /** Retained characters per stream. Older output is dropped; offsets stay absolute. */
@@ -353,8 +353,12 @@ export function createProcessRegistry(): ProcessRegistry {
         }
         return part;
       });
+      if (policy.writeRoots !== undefined) {
+        throw new IntegrationError('path_not_allowed',
+          'start_process is disabled with split read/write roots until OS filesystem confinement is available');
+      }
       const executable = resolveExecutable(argv[0]!);
-      const cwd = containJcPath(args.cwd, policy);
+      const cwd = containJcWritePath(args.cwd, policy);
       const timeoutMs = parseTimeout(args.timeoutMs);
       const session = launch('process', argv, executable, argv.slice(1), cwd, timeoutMs);
       // argv is not echoed: the caller already holds it, and replies flow into ACS terminal summaries.

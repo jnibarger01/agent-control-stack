@@ -22,7 +22,7 @@ import { localRoutingFromEnv, stripAuthorityMeta } from './jc-routing.js';
 import { managedModeFromEnv, jcModeFromEnv, identityAttribution, capabilityTransport, acsPost, isToolsCall, dcRuntimeIdentityFromState, issueRuntimeBootstrap, completeRuntimeBootstrap, injectRuntimeBootstrap } from './managed.js';
 import { enableAcsTiming } from './acs-timing.js';
 import { dcBridgeReady, jcBridgeReady } from './readiness.js';
-import { REPORTABLE_REFRESH_FAILURES, bearerChallenge, classifyBearer, createAuthEventReporter, equalSecrets, resolveRefresh } from './auth-health.js';
+import { REPORTABLE_REFRESH_FAILURES, bearerChallenge, bearerRejectionStatus, classifyBearer, createAuthEventReporter, equalSecrets, resolveRefresh } from './auth-health.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -594,12 +594,13 @@ const JC_CHALLENGE = () => 'Bearer resource_metadata="' + ISSUER + '/.well-known
 function checkAuthDetailed(req, expectedResource = RESOURCE, expectedIssuer = ISSUER) {
   return classifyBearer(req.headers['authorization'] || '', { signingKey: SIGNING_KEY, issuer: expectedIssuer, resource: expectedResource, nowSec: now() });
 }
-/** 401 with the right RFC 6750 challenge; reports an attributable rejection (verified signature only). */
+/** 401 (or 403 for a missing scope) with the right RFC 6750 challenge; reports an attributable rejection (verified signature only). */
 function rejectBearer(res, laneName, result, baseChallenge) {
   // Only an expired token is worth telling ACS about (it is renewable, so it never raises a warning by itself). Wrong
   // audience / issuer are configuration or cross-lane mistakes and are not authentication health.
   if (result.clientId && result.reason === 'expired') reportAuth(laneName, { clientId: result.clientId, subject: result.subject }, 'token_rejected', result.reason);
-  return send(res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': bearerChallenge(baseChallenge, result.reason) });
+  const status = bearerRejectionStatus(result.reason);
+  return send(res, status, { error: status === 403 ? 'insufficient_scope' : 'unauthorized' }, { 'WWW-Authenticate': bearerChallenge(baseChallenge, result.reason) });
 }
 
 // ---------------------------------------------------------------------------
@@ -891,7 +892,7 @@ const server = http.createServer(async (req, res) => {
       const authResult = checkAuthDetailed(req);
       const auth = authResult.ok ? authResult.payload : null;
       if (!auth) {
-        log(req.method, '/mcp', 401, `auth required (${authResult.reason})`);
+        log(req.method, '/mcp', bearerRejectionStatus(authResult.reason), `auth required (${authResult.reason})`);
         return rejectBearer(res, 'dc', authResult, CHALLENGE());
       }
       let body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : null;
@@ -967,7 +968,7 @@ const server = http.createServer(async (req, res) => {
       const authResult = checkAuthDetailed(req, JC_RESOURCE, JC_ISSUER);
       const auth = authResult.ok ? authResult.payload : null;
       if (!auth) {
-        log(req.method, '/jc/mcp', 401, `auth required (${authResult.reason})`);
+        log(req.method, '/jc/mcp', bearerRejectionStatus(authResult.reason), `auth required (${authResult.reason})`);
         return rejectBearer(res, 'jc', authResult, JC_CHALLENGE());
       }
       let body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : null;
