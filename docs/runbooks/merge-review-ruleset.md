@@ -1,27 +1,29 @@
-# Review ruleset for `main` (owner action required)
+# Review ruleset for `main` — Solo-Owner Merge Governance
 
 The PR merge classifier (`.github/workflows/jnibarger01-pr-review-merge.yml`) does not approve or merge anything
-itself. It only enables native auto-merge for documentation-only changes, and it first checks that GitHub enforces
+itself. It only enables native auto-merge for explicitly classified ordinary changes, and it first checks that GitHub enforces
 the protections below. If any check fails, the classifier blocks and enables nothing. These settings are applied by the
 repository owner in GitHub. This document does not change them.
 
 ## Required settings
 
-Ruleset `CI required for merge` (id 22526882) currently requires only `check` and `test`. Add a `pull_request` rule to
+Ruleset `CI required for merge` (id 22526882) currently requires `check`, `test`, and `gitleaks`. Add a `pull_request` rule to
 the same ruleset, or to a new ruleset that targets `refs/heads/main`:
 
-| Setting                                                          | Value                                               | Why the classifier needs it                            |
-| ---------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------ |
-| Require a pull request before merging                            | on                                                  | No direct pushes to `main`.                            |
-| Required approving reviews                                       | at least 1                                          | An independent human must approve.                     |
-| Require approval of the most recent reviewable push              | on                                                  | An approval cannot carry over to a newer head.         |
-| Dismiss stale pull request approvals when new commits are pushed | on                                                  | Matches the classifier's stale-dismissal check.        |
-| Require review from Code Owners                                  | on, with a `CODEOWNERS` entry covering `.github/**` | Matches the path-scoped reviewer check.                |
-| Required status checks                                           | `check`, `test`                                     | Already present. Keep bound to the GitHub Actions app. |
-| Bypass list                                                      | empty                                               | No actor can skip the rules.                           |
+| Setting                                                          | Value                      | Why the classifier needs it                            |
+| ---------------------------------------------------------------- | -------------------------- | ------------------------------------------------------ |
+| Require a pull request before merging                            | on                         | No direct pushes to `main`.                            |
+| Required approving reviews                                       | 0                          | Solo-owner governance; owner authorizes via classifier. |
+| Require approval of the most recent reviewable push              | false                      | Not required for solo-owner; classifier binds to HEAD. |
+| Dismiss stale pull request approvals when new commits are pushed | on                         | Matches the classifier's stale-dismissal check.        |
+| Require review from Code Owners                                  | off                        | Not required; path-based risk policy is authoritative. |
+| Required status checks                                           | `check`, `test`, `gitleaks` | All bound to GitHub Actions app (integration_id).      |
+| Bypass list                                                      | empty                      | No actor can skip the rules.                           |
 
-The classifier reads these through `repos/{repo}/rules/branches/main` and fails closed if `require_last_push_approval`,
-`dismiss_stale_reviews_on_push`, a `.github/**` required reviewer, or an app-bound `check`/`test` is missing.
+The classifier reads these through `repos/{repo}/rules/branches/main` and fails closed if:
+- `dismiss_stale_reviews_on_push` is missing
+- required status checks (`check`, `test`, `gitleaks`) are not bound to an app (integration_id)
+- Actions can-approve setting is not attested (repo variable `ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS`)
 
 ## Actions cannot approve
 
@@ -30,22 +32,44 @@ cannot read. In **Settings → Actions → General**, turn off "Allow GitHub Act
 Then set the repository variable `ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS` to `true`. The classifier refuses to run
 without this attestation.
 
-## What the classifier will and will not auto-merge
+## Risk Policy: What the classifier will and will not auto-merge
 
-- Auto-merge is enabled only for a non-draft pull request by `jnibarger01`, from the same repository, whose changed
-  files are all under `docs/` or are `README.md` or `CHANGELOG.md`, and that contains no sensitive path.
-- Any `.github/`, `vendor/`, `CODEOWNERS`, or path matching auth, secret, token, policy, execution, gateway, or similar
-  names is never auto-merged.
-- Any renamed or copied file is never auto-merged, because its previous name is not returned to the classifier.
+The classifier uses an explicit **risk policy** with deny/allow lists. Security-critical components require manual owner authorization.
+Unknown paths are manual-merge-only (default deny).
+
+### Explicitly denied (never auto-merge):
+- `.github/` (all workflows and instructions)
+- `vendor/` (vendored dependencies)
+- `.github/instructions/` (review instructions)
+- `CODEOWNERS` (ownership definitions)
+- Paths matching: `auth`, `credential`, `secret`, `token`, `oauth`
+- Paths matching: `sandbox`, `execution`, `gateway`, `relay`, `dispatch`
+- Paths matching: `lease`, `permission`, `approval`
+- Paths matching: `polic`, `secur`, `key`
+
+### Explicitly allowed (eligible for solo-owner auto-merge after CI passes):
+- `docs/` (all documentation)
+- `README.md`, `CHANGELOG.md`
+- `packages/**/*.md`, `apps/**/*.md` (package/app documentation)
+
+### Behavior:
+- Auto-merge is enabled only for a non-draft pull request by `jnibarger01`, from the same repository.
+- Any denied path or unclassified path disables auto-merge and requires human merge.
 - Auto-merge is bound to the classified head SHA (`--match-head-commit`). A new push cancels the classification.
+- Gitleaks is an enforceable merge prerequisite (required status check).
+
+### Distinction: Policy errors vs. ineligibility
+- **Policy errors** (missing protections, missing attestation, incomplete file listing) → classifier fails (exit 1), blocking the PR.
+- **Ineligibility** (draft, non-owner author, fork, denied/unclassified path) → classifier passes (exit 0), disables auto-merge, comments on PR, but does not block.
 
 ## Verifying after you apply it
 
 1. Open a docs-only test pull request from the owner account. Expect auto-merge to be enabled only after the
-   required checks pass, and expect the merge to wait for the required approval if you require one for it.
+   required checks pass (`check`, `test`, `gitleaks`).
 2. Open a pull request that touches `.github/` and confirm the classifier disables auto-merge and comments.
 3. Confirm the rules on `main` with `gh api repos/jnibarger01/agent-control-stack/rules/branches/main` and check that
-   the `pull_request` rule is present.
+   the `pull_request` rule has `required_approving_review_count: 0`, `require_last_push_approval: false`,
+   `require_extra_approval_for_unattributed_changes: false`, `dismiss_stale_reviews_on_push: true`.
 
 ## Not verified here
 
