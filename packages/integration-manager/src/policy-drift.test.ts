@@ -115,6 +115,15 @@ describe("the default gate policy matches the classifier it mirrors", () => {
       "gh: Resource not accessible by integration (HTTP 403)"
     );
     expect(authorizationFailure.status).not.toBe(0);
+
+    for (const [status, detail] of [
+      ["401", "gh: Bad credentials (HTTP 401)"],
+      ["500", "gh: Internal Server Error (HTTP 500)"],
+      ["000", "gh: failed to connect to api.github.com"]
+    ]) {
+      const unexpectedFailure = runClassifierPolicy('prc_ruleset_access_mode "$1" "$2"', status, detail);
+      expect(unexpectedFailure.status, `${status}: ${detail}`).not.toBe(0);
+    }
   });
 
   it("requires app-bound branch protection metadata to preserve the mandatory checks", () => {
