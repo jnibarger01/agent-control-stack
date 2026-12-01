@@ -9,21 +9,17 @@ const workflow = readFileSync(
   new URL("../../../.github/workflows/jnibarger01-pr-review-merge.yml", import.meta.url),
   "utf8"
 );
-
-/** Reads a single-quoted shell assignment such as SENSITIVE_RE='...' from the classifier. */
+const dependabotWorkflow = readFileSync(
+  new URL("../../../.github/workflows/dependabot-auto-merge.yml", import.meta.url),
+  "utf8"
+);
 const shellPattern = (name: string): string => workflow.match(new RegExp(`^\\s*${name}='([^']*)'`, "mu"))?.[1] ?? "";
-
 const policyPaths = DEFAULT_GATE_POLICY.autoMergePaths!;
 
-/**
- * This engine reports on the repository's own merge classifier and must never be more permissive than it. These tests read
- * the classifier itself, so changing the rules in the workflow without changing the engine (or the other way round) fails.
- */
 describe("the default gate policy matches the classifier it mirrors", () => {
   it("allows only the author the classifier acts on", () => {
-    const authors = [...workflow.matchAll(/author" != "([^"]+)"/gu)].map((m) => m[1]);
-    expect(authors.length).toBeGreaterThan(0);
-    expect([...new Set(authors)]).toEqual([...DEFAULT_GATE_POLICY.allowedAuthors!]);
+    const authors = [...workflow.matchAll(/\[\[ "\$author" == ([\w-]+) \]\] \|\| manual/gu)].map((match) => match[1]);
+    expect(authors).toEqual([...DEFAULT_GATE_POLICY.allowedAuthors!]);
   });
 
   it("uses the classifier's path rules verbatim", () => {
@@ -47,23 +43,24 @@ describe("the default gate policy matches the classifier it mirrors", () => {
       "vendor/x.js",
       "CODEOWNERS"
     ];
-    for (const file of samples) {
-      const engineAdmits = !evaluateGate(pr({ number: 1, changedFiles: [file] }), DEFAULT_GATE_POLICY).warnings.some(
-        (w) => w.startsWith("not auto-mergeable")
+    for (const path of samples) {
+      const engineAdmits = !evaluateGate(pr({ number: 1, changedFiles: [path] }), DEFAULT_GATE_POLICY).warnings.some(
+        (warning) => warning.startsWith("not auto-mergeable")
       );
-      expect(engineAdmits && !classifierAdmits(file), file).toBe(false);
+      expect(engineAdmits && !classifierAdmits(path), path).toBe(false);
     }
     expect(classifierAdmits("docs/guide.md")).toBe(true);
+    expect(classifierAdmits(".github/workflows/check.yml")).toBe(false);
   });
 
   it("blocks a change to either policy file and any other author", () => {
-    for (const file of DEFAULT_GATE_POLICY.protectedPaths) {
+    for (const path of DEFAULT_GATE_POLICY.protectedPaths) {
       expect(
-        evaluateGate(pr({ number: 1, changedFiles: [file] }), DEFAULT_GATE_POLICY).blockers.map((b) => b.code)
+        evaluateGate(pr({ number: 1, changedFiles: [path] }), DEFAULT_GATE_POLICY).blockers.map((blocker) => blocker.code)
       ).toContain("gate_policy_modified");
     }
     expect(
-      evaluateGate(pr({ number: 1, author: "someone-else" }), DEFAULT_GATE_POLICY).blockers.map((b) => b.code)
+      evaluateGate(pr({ number: 1, author: "someone-else" }), DEFAULT_GATE_POLICY).blockers.map((blocker) => blocker.code)
     ).toContain("author_not_allowed");
     expect(evaluateGate(pr({ number: 1 }), DEFAULT_GATE_POLICY).status).toBe("eligible");
   });
@@ -75,13 +72,20 @@ describe("the default gate policy matches the classifier it mirrors", () => {
     );
   });
 
-  it("verifies every protection it relies on before trusting a classification", () => {
-    for (const ctx of ["check", "test"]) {
-      expect(workflow, ctx).toContain(`for ctx in check test; do`);
-      expect(workflow, ctx).toContain("integration_id != null");
+  it("verifies PR-only and app-bound protection without demanding another reviewer", () => {
+    for (const classifier of [workflow, dependabotWorkflow]) {
+      const enable = classifier.indexOf("gh pr merge --auto --squash");
+      expect(enable).toBeGreaterThan(0);
+      const beforeEnable = classifier.slice(0, enable);
+      expect(beforeEnable).toContain("pull_request_target:");
+      expect(beforeEnable).not.toContain("actions/checkout");
+      expect(beforeEnable).toContain('.type == "pull_request"');
+      expect(beforeEnable).toContain("for context in check test 'GitGuardian Security Checks'; do");
+      expect(beforeEnable).toContain("app_id=15368");
+      expect(beforeEnable).toContain("app_id=46505");
+      expect(beforeEnable).toContain(".integration_id == $app_id");
+      expect(beforeEnable).toContain("ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS");
+      expect(beforeEnable).not.toMatch(/required_reviewers|require_last_push_approval/u);
     }
-    expect(workflow).toContain("require_last_push_approval==true and .dismiss_stale_reviews_on_push==true");
-    expect(workflow).toContain('index(".github/**")');
-    expect(workflow).toContain("ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS");
   });
 });
