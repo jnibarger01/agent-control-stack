@@ -80,7 +80,7 @@ describe("the default gate policy matches the classifier it mirrors", () => {
   });
 
   it("enables native auto-merge squash bound to the head it classified", () => {
-    expect(workflow).toContain('gh pr merge --auto --squash --match-head-commit "$EXPECTED_HEAD" "$PR"');
+    expect(workflow).toContain('gh pr merge --repo "$REPO" --auto --squash --match-head-commit "$EXPECTED_HEAD" "$PR"');
     // selectMergeMethod prefers merge > squash > rebase; workflow explicitly uses --squash
     expect(selectMergeMethod({ allow_merge_commit: true, allow_squash_merge: true, allow_rebase_merge: true })).toBe(
       "merge"

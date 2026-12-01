@@ -42,7 +42,7 @@ describe("external merge exposure model", () => {
     expect(jn).toContain("--match-head-commit");
     expect(jn).toContain("GH_REPO: ${{ github.repository }}");
     expect(jn).toContain("check_run:");
-    expect(jn).toContain("--repo \"$REPO\"");
+    expect(jn).toContain('--repo "$REPO"');
     expect(jn).toContain("jnibarger01");
     const dependabot = workflows.find(({ name }) => name === "dependabot-auto-merge.yml")?.text ?? "";
     expect(dependabot).toMatch(/dependabot\[bot\]/u);
@@ -81,7 +81,14 @@ describe("solo-owner classifier policy helpers", () => {
   const checkRuns = (testStatus = "completed", testConclusion = "success", testId = 2) =>
     JSON.stringify([
       { id: 1, name: "check", head_sha: expectedSha, status: "completed", conclusion: "success", app: { id: 15368 } },
-      { id: testId, name: "test", head_sha: expectedSha, status: testStatus, conclusion: testConclusion, app: { id: 15368 } },
+      {
+        id: testId,
+        name: "test",
+        head_sha: expectedSha,
+        status: testStatus,
+        conclusion: testConclusion,
+        app: { id: 15368 }
+      },
       {
         id: 3,
         name: "GitGuardian Security Checks",
@@ -93,9 +100,13 @@ describe("solo-owner classifier policy helpers", () => {
     ]);
 
   function runPolicy(fn: string, ...args: string[]) {
-    return spawnSync("bash", ["-c", 'source "$1"; fn="$2"; shift 2; "$fn" "$@"', "policy-test", classifierPolicyPath, fn, ...args], {
-      encoding: "utf8"
-    });
+    return spawnSync(
+      "bash",
+      ["-c", 'source "$1"; fn="$2"; shift 2; "$fn" "$@"', "policy-test", classifierPolicyPath, fn, ...args],
+      {
+        encoding: "utf8"
+      }
+    );
   }
 
   it("accepts public ruleset metadata and the trusted check identities", () => {
@@ -124,20 +135,27 @@ describe("solo-owner classifier policy helpers", () => {
         "HTTP 403: Upgrade to GitHub Pro or make this repository public to enable this feature"
       ).stdout.trim()
     ).toBe("private-free-fallback");
-    expect(runPolicy("prc_ruleset_access_mode", "403", "HTTP 403: Resource not accessible by integration").status).not.toBe(0);
+    expect(
+      runPolicy("prc_ruleset_access_mode", "403", "HTTP 403: Resource not accessible by integration").status
+    ).not.toBe(0);
     expect(runPolicy("prc_ruleset_access_mode", "401", "HTTP 401: Bad credentials").status).not.toBe(0);
     expect(runPolicy("prc_ruleset_access_mode", "", "network timeout").status).not.toBe(0);
   });
 
   it("fails closed for empty or incomplete required-check specifications", () => {
     expect(runPolicy("prc_required_check_specs_valid", "[]").status).not.toBe(0);
-    expect(runPolicy("prc_required_check_specs_valid", "[{\"context\":\"check\",\"app_id\":15368}]").status).not.toBe(0);
+    expect(runPolicy("prc_required_check_specs_valid", '[{"context":"check","app_id":15368}]').status).not.toBe(0);
   });
 
   it("rejects missing, failed, stale-head, and wrong-App checks", () => {
     expect(runPolicy("prc_verify_check_runs", validSpecs, checkRuns(), expectedSha).status).toBe(0);
-    expect(runPolicy("prc_verify_check_runs", validSpecs, checkRuns("completed", "failure"), expectedSha).status).not.toBe(0);
-    expect(runPolicy("prc_verify_check_runs", validSpecs, checkRuns().replace(expectedSha, "b".repeat(40)), expectedSha).status).not.toBe(0);
+    expect(
+      runPolicy("prc_verify_check_runs", validSpecs, checkRuns("completed", "failure"), expectedSha).status
+    ).not.toBe(0);
+    expect(
+      runPolicy("prc_verify_check_runs", validSpecs, checkRuns().replace(expectedSha, "b".repeat(40)), expectedSha)
+        .status
+    ).not.toBe(0);
     const wrongApp = checkRuns().replace('"id":15368}', '"id":99999}');
     expect(runPolicy("prc_verify_check_runs", validSpecs, wrongApp, expectedSha).status).not.toBe(0);
   });
@@ -148,14 +166,25 @@ describe("solo-owner classifier policy helpers", () => {
       { id: 4, name: "test", head_sha: expectedSha, status: "queued", conclusion: null, app: { id: 15368 } }
     ]);
     expect(runPolicy("prc_verify_check_runs", validSpecs, queuedRetry, expectedSha).status).not.toBe(0);
-    expect(runPolicy("prc_verify_check_runs", validSpecs, checkRuns("completed", "success", 5), expectedSha).status).toBe(0);
+    expect(
+      runPolicy("prc_verify_check_runs", validSpecs, checkRuns("completed", "success", 5), expectedSha).status
+    ).toBe(0);
   });
 
   it("gives protected-path rules precedence over broad documentation allowlists", () => {
     const sensitive = String.raw`^\.github/|auth|credential|secret|token|oauth|sandbox|execution|gateway|relay|dispatch|lease|permission|approval|polic|secur|key`;
     const broadDocs = String.raw`^\.github/.*\.md$|^docs/`;
-    expect(runPolicy("prc_classify_path", ".github/policy/auth-policy.md", sensitive, broadDocs).stdout.trim()).toBe("sensitive");
-    expect(runPolicy("prc_classify_path", ".github/scripts/pr-merge-classifier-policy.sh", String.raw`^\.github/`, "^docs/").stdout.trim()).toBe("sensitive");
+    expect(runPolicy("prc_classify_path", ".github/policy/auth-policy.md", sensitive, broadDocs).stdout.trim()).toBe(
+      "sensitive"
+    );
+    expect(
+      runPolicy(
+        "prc_classify_path",
+        ".github/scripts/pr-merge-classifier-policy.sh",
+        String.raw`^\.github/`,
+        "^docs/"
+      ).stdout.trim()
+    ).toBe("sensitive");
     expect(runPolicy("prc_classify_path", "docs/readme.md", sensitive, "^docs/").stdout.trim()).toBe("auto");
   });
 });
