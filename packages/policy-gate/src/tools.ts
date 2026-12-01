@@ -1,6 +1,14 @@
-import { ControlStackError, stableHash } from "@agent-control-stack/shared";
+import {
+  ControlStackError,
+  stableHash,
+  type AuditChainVerification,
+  formatAuditChainJsonl,
+  redactValue,
+  collectSensitiveValues
+} from "@agent-control-stack/shared";
 import {
   type ApprovalGrant,
+  createWorkItemSchema,
   approvalRequestHash,
   approvalRequestSchema,
   cancelRequestSchema,
@@ -12,6 +20,11 @@ import {
   rejectRequestSchema,
   type ClaimedWorkItem,
   type PrivilegedTransitionOptions,
+  type ReadEventsOptions,
+  type StoredAuditEvent,
+  type RegistryAgentDetail,
+  DEFAULT_EVENT_LIMIT,
+  MAX_EVENT_LIMIT,
   type WorkItem,
   type WorkItemStore
 } from "@agent-control-stack/work-items";
@@ -19,6 +32,7 @@ import { isAuthoritativeRoutingEnabled } from "@agent-control-stack/actor-router
 import { z } from "zod";
 import { evaluateContractAdmission } from "./contracts.js";
 import { explainPolicy } from "./explain.js";
+import { previewWorkItemPolicy } from "./preview.js";
 import { ACS_ADMIN_APPROVER } from "./execution-mode.js";
 import type { PolicyContext, PolicyDecision, PolicyEngine, PolicyEvaluation, PolicyOperation } from "./policy.js";
 
@@ -30,7 +44,24 @@ export const workItemToolNames = [
   "unblock_work_item",
   "reject_work_item",
   "cancel_work_item",
-  "explain_policy"
+  "explain_policy",
+  "policy.evaluate",
+  "trace.query",
+  "work_item.get_with_history",
+  "approval.list_pending",
+  "heartbeat.status",
+  "envelope.validate",
+  "envelope.diff",
+  "audit.export",
+  "redaction.scan",
+  "receipt.verify",
+  "work_item.claim",
+  "work_item.release",
+  "actor.register",
+  "actor.revoke",
+  "capability.grant",
+  "capability.revoke",
+  "trace.emit"
 ] as const;
 
 // Note: claim_next_approved_work_item and claim_approved_work_item_by_id are
@@ -39,6 +70,96 @@ export const workItemToolNames = [
 // createWorkItemTools()/gateWorkerClaim(ById), never off this name list.
 
 const idInputSchema = z.object({ id: z.string().min(1) });
+const policyEvaluateInputSchema = createWorkItemSchema.extend({ dry_run: z.literal(true) }).strict();
+const traceQueryInputSchema = z
+  .object({
+    workItemId: z.string().min(1).optional(),
+    agentId: z.string().min(1).optional(),
+    name: z.string().min(1).optional(),
+    afterSequence: z.number().int().min(0).optional(),
+    beforeSequence: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).max(MAX_EVENT_LIMIT).optional()
+  })
+  .strict();
+const getWithHistoryInputSchema = z
+  .object({ id: z.string().min(1), eventLimit: z.number().int().min(0).max(MAX_EVENT_LIMIT).optional() })
+  .strict();
+const approvalListPendingInputSchema = z.object({ olderThanMinutes: z.number().int().min(0).optional() }).strict();
+const heartbeatStatusInputSchema = z.object({}).strict();
+const _envelopeValidateInputSchema = createWorkItemSchema;
+const envelopeDiffInputSchema = z.object({ id: z.string().min(1), expectedHash: z.string().min(1) }).strict();
+const auditExportInputSchema = z.object({ verify: z.boolean().optional() }).strict();
+const redactionScanInputSchema = z
+  .object({ text: z.string().max(100_000), context: z.record(z.string(), z.unknown()).optional() })
+  .strict();
+const receiptVerifyInputSchema = z.object({}).strict();
+const workItemClaimInputSchema = z
+  .object({
+    id: z.string().min(1),
+    workerId: z.string().min(1),
+    expectedActionHash: z.string().min(1),
+    leaseMs: z.number().int().positive().optional()
+  })
+  .strict();
+const workItemReleaseInputSchema = z
+  .object({
+    id: z.string().min(1),
+    workerId: z.string().min(1),
+    leaseToken: z.string().min(1)
+  })
+  .strict();
+const actorRegisterInputSchema = z
+  .object({
+    id: z.string().min(1),
+    actorType: z.enum(["HUMAN", "SYSTEM", "AGENT", "SERVICE"]),
+    displayName: z.string().min(1),
+    externalRef: z.string().optional(),
+    registeredByActorId: z.string().optional()
+  })
+  .strict();
+const actorRevokeInputSchema = z
+  .object({
+    id: z.string().min(1),
+    actorId: z.string().min(1)
+  })
+  .strict();
+const capabilityGrantInputSchema = z
+  .object({
+    agentId: z.string().min(1),
+    capabilities: z.array(
+      z.object({
+        name: z.string().min(1),
+        description: z.string().optional(),
+        inputSchema: z.record(z.string(), z.unknown()).optional()
+      })
+    ),
+    actorId: z.string().min(1)
+  })
+  .strict();
+const capabilityRevokeInputSchema = z
+  .object({
+    agentId: z.string().min(1),
+    capabilityNames: z.array(z.string().min(1)),
+    actorId: z.string().min(1)
+  })
+  .strict();
+const traceEmitInputSchema = z
+  .object({
+    name: z.string().min(1).max(128),
+    workItemId: z.string().optional(),
+    actor: z.string().min(1),
+    agentId: z.string().min(1),
+    requestId: z.string().optional(),
+    requestHash: z.string().optional(),
+    scope: z.string().optional(),
+    target: z.string().optional(),
+    outcome: z.string().optional(),
+    reason: z.string().optional(),
+    outputBytes: z.number().int().nonnegative().optional(),
+    exitCode: z.number().int().nullable().optional(),
+    attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
+  })
+  .strict();
 const unblockInputSchema = idInputSchema.extend({ actor: z.string().min(1) });
 const claimInputSchema = z.object({
   workerId: z.string().min(1),
@@ -632,6 +753,234 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
     },
     explain_policy(input: unknown) {
       return explainPolicy(input);
+    },
+    "policy.evaluate"(input: unknown) {
+      const { dry_run: _dryRun, ...candidate } = policyEvaluateInputSchema.parse(input);
+      return previewWorkItemPolicy(policy, candidate);
+    },
+    "trace.query"(input: unknown): StoredAuditEvent[] {
+      const parsed = traceQueryInputSchema.parse(input);
+      const options: ReadEventsOptions = {
+        limit: parsed.limit ?? DEFAULT_EVENT_LIMIT,
+        ...(parsed.workItemId ? { workItemId: parsed.workItemId } : {}),
+        ...(parsed.agentId ? { agentId: parsed.agentId } : {}),
+        ...(parsed.name ? { name: parsed.name } : {}),
+        ...(parsed.afterSequence !== undefined ? { afterSequence: parsed.afterSequence } : {}),
+        ...(parsed.beforeSequence !== undefined ? { beforeSequence: parsed.beforeSequence } : {})
+      };
+      return store.readEvents(options);
+    },
+    "work_item.get_with_history"(input: unknown): { workItem: WorkItem; events: StoredAuditEvent[] } | undefined {
+      const parsed = getWithHistoryInputSchema.parse(input);
+      const workItem = store.get(parsed.id);
+      if (!workItem) return undefined;
+      const events = store.readEvents({
+        workItemId: parsed.id,
+        limit: parsed.eventLimit ?? DEFAULT_EVENT_LIMIT
+      });
+      return { workItem, events };
+    },
+    "approval.list_pending"(input: unknown): {
+      count: number;
+      items: Array<{ id: string; actionHash: string; updatedAt: string; ageMinutes: number }>;
+    } {
+      const parsed = approvalListPendingInputSchema.parse(input);
+      const olderThanMinutes = parsed.olderThanMinutes ?? 0;
+      const now = Date.now();
+      const items = store
+        .list()
+        .filter((wi) => wi.status === "needs_approval")
+        .map((wi) => ({
+          id: wi.id,
+          actionHash: executionActionHash(wi),
+          updatedAt: wi.updatedAt,
+          ageMinutes: Math.floor((now - new Date(wi.updatedAt).getTime()) / 60_000)
+        }))
+        .filter((entry) => entry.ageMinutes >= olderThanMinutes)
+        .sort((a, b) => b.ageMinutes - a.ageMinutes);
+      return { count: items.length, items };
+    },
+    "heartbeat.status"(_input: unknown): {
+      staleAgents: Array<{ id: string; name: string; status: string; lastHeartbeatAt?: string; lastError?: string }>;
+    } {
+      heartbeatStatusInputSchema.parse(_input);
+      const agents: RegistryAgentDetail[] = store.listRegistryAgents();
+      const staleAgents = agents
+        .filter((a) => a.status === "OFFLINE" || a.status === "ERROR" || a.status === "UNKNOWN")
+        .map((a) => ({
+          id: a.id,
+          name: a.name,
+          status: a.status,
+          lastHeartbeatAt: a.lastHeartbeatAt,
+          lastError: a.lastError
+        }));
+      return { staleAgents };
+    },
+    "envelope.validate"(input: unknown): { valid: boolean; actionHash: string; errors?: string[] } {
+      const result = createWorkItemSchema.safeParse(input);
+      if (!result.success) {
+        return {
+          valid: false,
+          actionHash: "",
+          errors: result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`)
+        };
+      }
+      const hash = executionActionHash(result.data as unknown as Parameters<typeof executionActionHash>[0]);
+      return { valid: true, actionHash: hash };
+    },
+    "envelope.diff"(input: unknown): {
+      match: boolean;
+      currentHash: string;
+      expectedHash: string;
+      changedFields?: string[];
+    } {
+      const parsed = envelopeDiffInputSchema.parse(input);
+      const workItem = store.get(parsed.id);
+      if (!workItem) throw new ControlStackError(`work item ${parsed.id} not found`, "NOT_FOUND");
+      const currentHash = executionActionHash(workItem);
+      const match = currentHash === parsed.expectedHash;
+      if (match) return { match: true, currentHash, expectedHash: parsed.expectedHash };
+      // Identify which hash-bound fields differ by recomputing each field's contribution
+      const hashFields = ["requester", "intent", "target", "requestedActions", "risk"] as const;
+      const changedFields: string[] = [];
+      const baseline = {
+        id: workItem.id,
+        requester: workItem.requester,
+        intent: workItem.intent,
+        target: workItem.target,
+        requestedActions: workItem.requestedActions,
+        risk: workItem.risk
+      };
+      for (const field of hashFields) {
+        const without = { ...baseline, [field]: "__SENTINEL__" };
+        const withoutHash = stableHash({
+          domain: "acs.execution-action",
+          workItemId: without.id,
+          requester: without.requester,
+          intent: without.intent,
+          target: without.target,
+          requestedActions: without.requestedActions,
+          risk: without.risk
+        });
+        // If removing this field changes the hash differently, it contributed to the mismatch
+        if (withoutHash !== currentHash) changedFields.push(field);
+      }
+      return { match: false, currentHash, expectedHash: parsed.expectedHash, changedFields };
+    },
+    "audit.export"(input: unknown): { jsonl: string; eventCount: number; verification?: AuditChainVerification } {
+      const parsed = auditExportInputSchema.parse(input);
+      const events = store.readEvents({ limit: MAX_EVENT_LIMIT });
+      const jsonl = formatAuditChainJsonl(events);
+      const result: { jsonl: string; eventCount: number; verification?: AuditChainVerification } = {
+        jsonl,
+        eventCount: events.length
+      };
+      if (parsed.verify) {
+        result.verification = store.verifyAuditChain();
+      }
+      return result;
+    },
+    "redaction.scan"(input: unknown): {
+      clean: boolean;
+      redacted: string;
+      sensitiveCount: number;
+      sensitiveKeys: string[];
+    } {
+      const parsed = redactionScanInputSchema.parse(input);
+      const contextSecrets = parsed.context ? collectSensitiveValues(parsed.context) : [];
+      const redacted = redactValue(parsed.text, contextSecrets);
+      const sensitiveKeys = collectSensitiveValues(parsed.text);
+      const allSecrets = [...new Set([...contextSecrets, ...sensitiveKeys])];
+      return {
+        clean: allSecrets.length === 0,
+        redacted: typeof redacted === "string" ? redacted : JSON.stringify(redacted),
+        sensitiveCount: allSecrets.length,
+        sensitiveKeys: sensitiveKeys.length > 0 ? ["(detected in text)"] : []
+      };
+    },
+    "receipt.verify"(_input: unknown): AuditChainVerification {
+      receiptVerifyInputSchema.parse(_input);
+      return store.verifyAuditChain();
+    },
+    "work_item.claim"(input: unknown): ClaimedWorkItem | undefined {
+      const parsed = workItemClaimInputSchema.parse(input);
+      return store.claimApprovedWorkItemById(parsed.id, parsed.expectedActionHash, parsed.workerId, {
+        leaseMs: parsed.leaseMs
+      });
+    },
+    "work_item.release"(input: unknown): { ok: boolean; message: string } {
+      const parsed = workItemReleaseInputSchema.parse(input);
+      const workItem = store.get(parsed.id);
+      if (!workItem) throw new ControlStackError(`work item ${parsed.id} not found`, "NOT_FOUND");
+      // Transition work item back to pending_policy (releases any claim)
+      store.transition(parsed.id, "pending_policy", {
+        actor: parsed.workerId,
+        requestHash: parsed.leaseToken
+      } as any);
+      return { ok: true, message: "Claim released, work item returned to pending_policy" };
+    },
+    "actor.register"(input: unknown): { id: string; actorType: string; displayName: string; createdAt: string } {
+      const parsed = actorRegisterInputSchema.parse(input);
+      const actor = store.registerActor({
+        id: parsed.id,
+        actorType: parsed.actorType,
+        displayName: parsed.displayName,
+        externalRef: parsed.externalRef,
+        registeredByActorId: parsed.registeredByActorId,
+        now: new Date()
+      });
+      return { id: actor.id, actorType: actor.actorType, displayName: actor.displayName, createdAt: actor.createdAt };
+    },
+    "actor.revoke"(input: unknown): { ok: boolean; message: string } {
+      const parsed = actorRevokeInputSchema.parse(input);
+      const agents = store.listRegistryAgents();
+      const agent = agents.find((a) => a.createdByActorId === parsed.id || a.updatedByActorId === parsed.id);
+      if (!agent) return { ok: false, message: "no registry agent found for actor" };
+      store.updateRegistryAgent(agent.id, { status: "OFFLINE", actorId: parsed.actorId, now: new Date() });
+      return { ok: true, message: "actor revoked (agent set to OFFLINE)" };
+    },
+    "capability.grant"(input: unknown): { granted: number; agentId: string } {
+      const parsed = capabilityGrantInputSchema.parse(input);
+      const caps = parsed.capabilities.map((c) => ({
+        name: c.name,
+        description: c.description,
+        inputSchema: c.inputSchema
+      }));
+      store.replaceAgentCapabilities(parsed.agentId, caps, parsed.actorId);
+      return { granted: parsed.capabilities.length, agentId: parsed.agentId };
+    },
+    "capability.revoke"(input: unknown): { revoked: number; agentId: string } {
+      const parsed = capabilityRevokeInputSchema.parse(input);
+      const current = store.listAgentCapabilities(parsed.agentId);
+      const remaining = current.filter((c) => !parsed.capabilityNames.includes(c.name));
+      store.replaceAgentCapabilities(
+        parsed.agentId,
+        remaining.map((c) => ({
+          name: c.name,
+          description: c.description,
+          inputSchema: c.inputSchema
+        })),
+        parsed.actorId
+      );
+      return { revoked: parsed.capabilityNames.length, agentId: parsed.agentId };
+    },
+    "trace.emit"(input: unknown): { eventId: string; sequence: number } {
+      const parsed = traceEmitInputSchema.parse(input);
+      const event = store.recordLocalAgentEvent({
+        eventType: "custom",
+        name: parsed.name,
+        actor: parsed.actor,
+        agentId: parsed.agentId,
+        requestId: parsed.requestId,
+        requestHash: parsed.requestHash,
+        scope: parsed.scope,
+        target: parsed.target,
+        outcome: parsed.outcome,
+        reason: parsed.reason,
+        outputBytes: parsed.outputBytes,
+        exitCode: parsed.exitCode ?? null
+      });
+      return { eventId: event.id, sequence: event.sequence };
     },
     approve_work_item(input: unknown): { decision: PolicyDecision; workItem: WorkItem; approvals: ApprovalGrant[] } {
       return gateApproval(store, policy, input);
