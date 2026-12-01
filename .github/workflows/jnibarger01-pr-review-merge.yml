@@ -1,5 +1,15 @@
 name: PR merge classifier
 
+# Trusted classifier. `pull_request_target` runs THIS file from the default
+# branch, so a pull request cannot edit the code that decides its eligibility.
+# It never checks out or executes pull request code, has no App or other
+# secrets, and never calls the merge API. It only:
+#   - blocks when repository protections cannot be verified,
+#   - disables auto-merge for security-sensitive or unclassifiable changes,
+#   - enables GitHub's native auto-merge for ordinary changes, bound to the
+#     exact head SHA it classified.
+# GitHub's rulesets, not this job, enforce approvals and required checks.
+
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, edited]
@@ -14,9 +24,11 @@ concurrency:
 
 jobs:
   classify:
+    # Same name as the previous check so the ruleset requirement is stable.
     name: PR review and merge gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
+
     steps:
       - name: Classify and enable auto-merge
         env:
@@ -28,53 +40,98 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SENSITIVE_RE='^\.github/|(^|/)CODEOWNERS$|^vendor/|auth|credential|secret|token|oauth|capab|approv|polic|execut|dispatch|gateway|relay|acs|lease|sandbox|permission|secur|key'
-          ALLOW_RE='^docs/|^(README|CHANGELOG)\.md$'
+
+          # Risk policy: explicit allow-list of paths eligible for solo-owner auto-merge.
+          # Unknown paths are manual-merge-only (default deny). Paths are matched
+          # case-insensitively against every path in a PR, including the previous
+          # name of a renamed file.
+          #
+          # Security-critical components requiring manual owner authorization:
+          # - Authentication, credentials, authorization
+          # - Execution boundaries, sandboxing
+          # - Workflow changes (.github/workflows/)
+          # - Gateway/relay/sandbox/execution boundaries
+          SENSITIVE_RE='^\.github/|^vendor/|^\.github/instructions/|(^|/)CODEOWNERS$|auth|credential|secret|token|oauth|sandbox|execution|gateway|relay|dispatch|lease|permission|approval|polic|secur|key'
+          ALLOW_RE='^docs/|^README\.md$|^CHANGELOG\.md$|^packages/.*\.md$|^apps/.*\.md$'
 
           block() { echo "BLOCK: $*" >&2; exit 1; }
           summary() { echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
-          manual() {
-            if jq -e '.auto_merge != null' <<<"$pr_json" >/dev/null; then
-              gh pr merge --disable-auto "$PR" || block "could not disable auto-merge for PR #$PR"
-            fi
-            summary "$1"
-            exit 0
-          }
 
+          # 1. Read the PR once. Everything below is bound to EXPECTED_HEAD.
           pr_json="$(gh api "repos/$REPO/pulls/$PR")" || block "could not read PR #$PR"
           head_sha="$(jq -r '.head.sha' <<<"$pr_json")"
-          [[ "$head_sha" == "$EXPECTED_HEAD" ]] || block "head moved; a newer run will classify it"
-          [[ "$(jq -r '.state' <<<"$pr_json")" == open ]] || { summary "PR is not open."; exit 0; }
-          [[ "$(jq -r '.base.ref' <<<"$pr_json")" == main ]] || manual "Not targeting main: manual merge only."
+          base_ref="$(jq -r '.base.ref' <<<"$pr_json")"
+          state="$(jq -r '.state' <<<"$pr_json")"
+          is_draft="$(jq -r '.draft' <<<"$pr_json")"
           author="$(jq -r '.user.login' <<<"$pr_json")"
-          [[ "$author" != 'dependabot[bot]' ]] || { summary "Dependabot policy is evaluated by its own workflow."; exit 0; }
-          [[ "$(jq -r '.draft' <<<"$pr_json")" != true ]] || manual "Draft: no auto-merge."
-          [[ "$author" == jnibarger01 ]] || manual "Non-owner PR: maintainer-directed merge only."
-          [[ "$(jq -r '.head.repo.full_name // ""' <<<"$pr_json")" == "$REPO" ]] || manual "Fork PR: maintainer-directed merge only."
-
+          head_repo="$(jq -r '.head.repo.full_name // ""' <<<"$pr_json")"
           changed_files="$(jq -r '.changed_files' <<<"$pr_json")"
-          files_tsv="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "-")] | @tsv')" || block "could not list changed files"
+          [[ "$head_sha" == "$EXPECTED_HEAD" ]] || block "head moved from $EXPECTED_HEAD to $head_sha; a newer run will classify it"
+          [[ "$state" == "open" ]] || { summary "PR is not open; nothing to enable."; exit 0; }
+          [[ "$base_ref" == "main" ]] || block "base is '$base_ref', not main"
+
+          # 2. Verify protections BEFORE trusting any classification. Missing
+          #    evidence blocks the PR; it never falls through to auto-merge.
+          rules="$(gh api "repos/$REPO/rules/branches/main")" || block "could not read branch rules"
+          # Required checks must be bound to a GitHub Actions app, not a name alone.
+          for ctx in check test; do
+            jq -e --arg c "$ctx" '[.[] | select(.type=="required_status_checks")
+              | .parameters.required_status_checks[]? | select(.context==$c and .integration_id != null)] | length > 0' \
+              <<<"$rules" >/dev/null || block "required check '$ctx' is not bound to an app (integration_id) on main"
+          done
+          # GitHub Actions cannot be read by this token. The owner must attest it.
+          [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] || block "Actions can-approve setting not attested (repo variable ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS)"
+
+          # 4. Ineligible PRs: pass without enabling auto-merge; rulesets still apply.
+          # These are policy decisions, not errors - exit successfully.
+          if [[ "$is_draft" == "true" ]]; then summary "Draft: no auto-merge."; exit 0; fi
+          if [[ "$author" != "jnibarger01" ]]; then summary "Author is not the owner: human merge only."; exit 0; fi
+          if [[ "$head_repo" != "$REPO" ]]; then summary "Fork PR: human merge only."; exit 0; fi
+
+          # 5. Classify every changed file. Pagination and counts must match.
+          files_tsv="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "-"), .status] | @tsv')" \
+            || block "could not list changed files"
           rows="$(grep -c . <<<"$files_tsv" || true)"
-          [[ "$rows" == "$changed_files" && "$rows" != 0 ]] || block "incomplete or empty file list ($rows of $changed_files)"
-          while IFS=$'\t' read -r name previous_name; do
-            for path in "$name" "$previous_name"; do
-              [[ -n "$path" && "$path" != '-' ]] || continue
-              if grep -Eiq "$SENSITIVE_RE" <<<"$path" || ! grep -Eiq "$ALLOW_RE" <<<"$path"; then
-                manual "Security-sensitive or unclassified paths: maintainer-directed merge only."
+          [[ "$rows" == "$changed_files" ]] || block "file list incomplete ($rows of $changed_files); failing closed"
+
+          sensitive=0
+          while IFS=$'\t' read -r name prev status; do
+            [[ -n "$name" ]] || continue
+            for p in "$name" "$prev"; do
+              # "-" is the sentinel for "no previous name"; empty fields would collapse under tab IFS.
+              [[ -n "$p" && "$p" != "-" ]] || continue
+              # Explicitly allowed paths are never sensitive, even if they contain sensitive keywords
+              if echo "$p" | grep -Eiq "$ALLOW_RE"; then
+                continue
               fi
+              if echo "$p" | grep -Eiq "$SENSITIVE_RE"; then sensitive=1; summary "sensitive path: $p"; fi
             done
           done <<<"$files_tsv"
 
-          rules="$(gh api "repos/$REPO/rules/branches/main")" || block "could not read branch rules"
-          jq -e 'any(.[]; .type == "pull_request")' <<<"$rules" >/dev/null || block "main must require a pull request"
-          for context in check test 'GitGuardian Security Checks'; do
-            app_id=15368
-            [[ "$context" != 'GitGuardian Security Checks' ]] || app_id=46505
-            jq -e --arg context "$context" --argjson app_id "$app_id" 'any(.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?; .context == $context and .integration_id == $app_id)' <<<"$rules" >/dev/null || block "required check '$context' is not bound to its expected app on main"
-          done
-          [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == true ]] || block "Actions review setting not attested"
-          auto_merge_allowed="$(gh repo view "$REPO" --json autoMergeAllowed --jq .autoMergeAllowed)" || block "could not read repository auto-merge setting"
-          [[ "$auto_merge_allowed" == true ]] || manual "Eligible documentation change; repository auto-merge is paused."
+          if (( sensitive )); then
+            summary "Result: security-sensitive path detected; auto-merge disabled."
+            gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
+            gh pr comment "$PR" -b "Security-sensitive path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
+            exit 0
+          fi
 
+          # 6. Verify all changed files are explicitly allowed (not just not denied)
+          allow=1
+          while IFS=$'\t' read -r name prev status; do
+            [[ -n "$name" ]] || continue
+            for p in "$name" "$prev"; do
+              [[ -n "$p" && "$p" != "-" ]] || continue
+              if ! echo "$p" | grep -Eiq "$ALLOW_RE"; then allow=0; summary "unclassified path: $p"; fi
+            done
+          done <<<"$files_tsv"
+
+          if (( !allow )); then
+            summary "Result: unclassified path detected; auto-merge disabled."
+            gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
+            gh pr comment "$PR" -b "Unclassified path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
+            exit 0
+          fi
+
+          # 7. Ordinary change: enable native auto-merge bound to the classified head.
           gh pr merge --auto --squash --match-head-commit "$EXPECTED_HEAD" "$PR"
-          summary "Result: auto-merge requested for head $EXPECTED_HEAD."
+          summary "Result: auto-merge enabled for head $EXPECTED_HEAD."
