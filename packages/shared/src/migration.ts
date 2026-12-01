@@ -157,7 +157,7 @@ const migrationFiles = [
   { version: 78, name: "jc_native_gui_tools", filename: "078_jc_native_gui_tools.sql" },
   { version: 79, name: "device_auth_refresh_recovery", filename: "079_device_auth_refresh_recovery.sql" },
   { version: 80, name: "device_auth_dpop", filename: "080_device_auth_dpop.sql" }
-} as const;
+] as const;
 
 /**
  * Migration versions claimed by unmerged work. A branch may register a reserved version only under the reserved
