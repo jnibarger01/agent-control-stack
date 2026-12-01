@@ -2,8 +2,8 @@ name: PR merge classifier
 
 # Trusted classifier. `pull_request_target` runs THIS file from the default
 # branch, so a pull request cannot edit the code that decides its eligibility.
-# It never checks out or executes pull request code, has no App or other
-# secrets, and never calls the merge API. It only:
+# It checks out only the default branch and never executes pull request code.
+# It has no App or other secrets and only:
 #   - blocks when repository protections cannot be verified,
 #   - disables auto-merge for security-sensitive or unclassifiable changes,
 #   - enables GitHub's native auto-merge for ordinary changes, bound to the
@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  checks: read
   pull-requests: write
 
 concurrency:
@@ -30,15 +31,23 @@ jobs:
     timeout-minutes: 10
 
     steps:
+      - name: Checkout trusted default-branch policy helpers
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
       - name: Classify and enable auto-merge
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          ATTESTED_ACTIONS_CANNOT_APPROVE: ${{ vars.ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS }}
         shell: bash
         run: |
           set -euo pipefail
+          source .github/scripts/pr-merge-classifier-policy.sh
 
           # Risk policy: explicit allow-list of paths eligible for solo-owner auto-merge.
           # Unknown paths are manual-merge-only (default deny). Paths are matched
@@ -51,9 +60,8 @@ jobs:
           # - Workflow changes (.github/workflows/)
           # - Gateway/relay/sandbox/execution boundaries
           # - Security policy and approval logic
-          SENSITIVE_RE='^\\.github/|^vendor/|^\\.github/instructions/|(^|/)CODEOWNERS$|auth|credential|secret|token|oauth|sandbox|execution|gateway|relay|dispatch|lease|permission|approval|polic|secur|key'
-          # Allow: documentation, changelogs, and explicitly audited source paths
-          ALLOW_RE='^docs/|^README\\.md$|^CHANGELOG\\.md$|^\\.github/dependabot\\.yml$|^\\.github/dependabot\\.yaml$|^\\.github/workflows/dependabot-auto-merge\\.yml$'
+          SENSITIVE_RE='^\.github/|^vendor/|^\.github/instructions/|(^|/)CODEOWNERS$|auth|credential|secret|token|oauth|sandbox|execution|gateway|relay|dispatch|lease|permission|approval|polic|secur|key'
+          ALLOW_RE='^docs/|^README\.md$|^CHANGELOG\.md$|^packages/.*\.md$|^apps/.*\.md$'
 
           block() { echo "BLOCK: $*" >&2; exit 1; }
           summary() { echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
@@ -65,20 +73,62 @@ jobs:
           state="$(jq -r '.state' <<<"$pr_json")"
           is_draft="$(jq -r '.draft' <<<"$pr_json")"
           author="$(jq -r '.user.login' <<<"$pr_json")"
-          head_repo="$(jq -r '.head.repo.full_name // \"\"' <<<"$pr_json")"
+          head_repo="$(jq -r '.head.repo.full_name // ""' <<<"$pr_json")"
           changed_files="$(jq -r '.changed_files' <<<"$pr_json")"
           [[ "$head_sha" == "$EXPECTED_HEAD" ]] || block "head moved from $EXPECTED_HEAD to $head_sha; a newer run will classify it"
           [[ "$state" == "open" ]] || { summary "PR is not open; nothing to enable."; exit 0; }
           [[ "$base_ref" == "main" ]] || block "base is '$base_ref', not main"
 
-          # 2. Verify protections BEFORE trusting any classification. Missing
-          #    evidence blocks the PR; it never falls through to auto-merge.
-          rules="$(gh api "repos/$REPO/rules/branches/main")" || block "could not read branch rules"
-          # Required checks must be bound to a GitHub Actions app, not a name alone.
-          # We check for at least one required check with integration_id.
-          jq -e '[.[] | select(.type=="required_status_checks")
-            | .parameters.required_status_checks[]? | select(.integration_id != null)] | length > 0' \
-            <<<"$rules" >/dev/null || block "no required checks bound to an app (integration_id) on main"
+          # 2. Verify protections BEFORE trusting any classification. Only the
+          #    documented GitHub Free/private ruleset 403 may use the fallback.
+          rules_error_file="$(mktemp)"
+          protection_error_file="$(mktemp)"
+          trap 'rm -f "$rules_error_file" "$protection_error_file"' EXIT
+          fallback_manual=0
+          if rules="$(gh api "repos/$REPO/rules/branches/main" 2>"$rules_error_file")"; then
+            rules_mode="ruleset"
+            check_specs="$(jq -c '[.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[]? | {context, app_id:.integration_id}]' <<<"$rules")"
+            prc_required_check_specs_valid "$check_specs" || block "rulesets do not require the repository-defined CI and security checks"
+          else
+            rules_error="$(cat "$rules_error_file")"
+            rules_status="$(sed -n 's/.*HTTP \([0-9][0-9][0-9]\).*/\1/p' <<<"$rules_error" | tail -n 1)"
+            rules_mode="$(prc_ruleset_access_mode "$rules_status" "$rules_error")" \
+              || block "could not read branch rules: $rules_error"
+            summary "Ruleset capability limitation: GitHub Free does not expose private-repository rulesets to this token; checking classic branch protection and exact-head required checks."
+
+            if protection="$(gh api "repos/$REPO/branches/main/protection" 2>"$protection_error_file")"; then
+              check_specs="$(prc_classic_check_specs "$protection")" \
+                || block "classic branch protection has no app-bound required status checks"
+              prc_required_check_specs_valid "$check_specs" \
+                || block "classic branch protection omits a repository-defined CI or security check"
+            else
+              protection_error="$(cat "$protection_error_file")"
+              protection_status="$(sed -n 's/.*HTTP \([0-9][0-9][0-9]\).*/\1/p' <<<"$protection_error" | tail -n 1)"
+              if [[ "$protection_status" == "404" && "$protection_error" == *"Branch not protected"* ]]; then
+                # 404 establishes only that classic branch protection is absent;
+                # it does not reinterpret the ruleset 403 as proof of no policy.
+                check_specs="$PRC_REQUIRED_CHECKS_JSON"
+                summary "No classic branch protection metadata is available; using the checked-in mandatory check contract. Ruleset protection remains unobservable."
+              else
+                block "could not read classic branch protection: $protection_error"
+              fi
+            fi
+
+            check_run_lines="$(gh api --paginate "repos/$REPO/commits/$EXPECTED_HEAD/check-runs" \
+              --jq '.check_runs[] | {name,head_sha,status,conclusion,started_at,app:{id:.app.id}}')" \
+              || block "could not read check runs for expected head $EXPECTED_HEAD"
+            check_runs="$(jq -s '.' <<<"$check_run_lines")"
+            prc_verify_check_runs "$check_specs" "$check_runs" "$EXPECTED_HEAD" \
+              || block "mandatory CI/security checks are missing or failed on expected head $EXPECTED_HEAD"
+            [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] \
+              || block "Actions can-approve setting not attested (repo variable ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS)"
+            fallback_manual=1
+          fi
+
+          if [[ "$rules_mode" == "ruleset" ]]; then
+            [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] \
+              || block "Actions can-approve setting not attested (repo variable ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS)"
+          fi
 
           # 3. Ineligible PRs: pass without enabling auto-merge; rulesets still apply.
           # These are policy decisions, not errors - exit successfully.
@@ -93,16 +143,17 @@ jobs:
           [[ "$rows" == "$changed_files" ]] || block "file list incomplete ($rows of $changed_files); failing closed"
 
           sensitive=0
+          allow=1
           while IFS=$'\t' read -r name prev status; do
             [[ -n "$name" ]] || continue
             for p in "$name" "$prev"; do
               # "-" is the sentinel for "no previous name"; empty fields would collapse under tab IFS.
               [[ -n "$p" && "$p" != "-" ]] || continue
-              # Explicitly allowed paths are never sensitive, even if they contain sensitive keywords
-              if echo "$p" | grep -Eiq "$ALLOW_RE"; then
-                continue
-              fi
-              if echo "$p" | grep -Eiq "$SENSITIVE_RE"; then sensitive=1; summary "sensitive path: $p"; fi
+              path_decision="$(prc_classify_path "$p" "$SENSITIVE_RE" "$ALLOW_RE")"
+              case "$path_decision" in
+                sensitive) sensitive=1; summary "sensitive path: $p" ;;
+                manual) allow=0; summary "unclassified path: $p" ;;
+              esac
             done
           done <<<"$files_tsv"
 
@@ -113,20 +164,16 @@ jobs:
             exit 0
           fi
 
-          # 5. Verify all changed files are explicitly allowed (not just not denied)
-          allow=1
-          while IFS=$'\t' read -r name prev status; do
-            [[ -n "$name" ]] || continue
-            for p in "$name" "$prev"; do
-              [[ -n "$p" && "$p" != "-" ]] || continue
-              if ! echo "$p" | grep -Eiq "$ALLOW_RE"; then allow=0; summary "unclassified path: $p"; fi
-            done
-          done <<<"$files_tsv"
-
+          # 5. Every path must be allowlisted, and sensitive paths already won.
           if (( !allow )); then
             summary "Result: unclassified path detected; auto-merge disabled."
             gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
             gh pr comment "$PR" -b "Unclassified path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
+            exit 0
+          fi
+
+          if (( fallback_manual )); then
+            summary "Result: required checks passed on $EXPECTED_HEAD, but private-repository rulesets are unavailable on GitHub Free; auto-merge disabled, owner-authorized manual merge remains available subject to GitHub enforcement."
             exit 0
           fi
 
