@@ -128,7 +128,11 @@ async function requestViaSocket(r) {
     const client = net.createConnection(SOCKET);
     let response = '';
     const timer = setTimeout(() => client.destroy(new Error('bridge request timeout')), 9000);
-    const done = (err, value) => { clearTimeout(timer); err ? reject(err) : resolve(value); };
+    const done = (err, value) => {
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(value);
+    };
     client.once('connect', () => client.write(JSON.stringify(r)+'\n'));
     client.on('data', (b) => {
       response += b.toString('utf8');
