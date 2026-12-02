@@ -16,11 +16,7 @@ export ROOT SHORT
 fail() { echo "  FAIL: $*"; failures=$((failures + 1)); }
 expect() { local desc="$1"; shift; if "$@" >/dev/null 2>&1; then echo "  ok: $desc"; else fail "$desc"; fi; }
 
-# Exercise the EXIT trap with a stubborn process group without requiring the full build/smoke path.
-cat >"$TMP_ROOT/cleanup-probe.sh" <<'EOF'
-#!/usr/bin/env bash
-source "$ROOT/scripts/deploy-gateway-release.sh"
-EOF
+# Exercise the EXIT trap with a failing teardown without requiring the full build/smoke path.
 # Extract only lifecycle helpers from the deploy script so this test cannot reach service or database code.
 awk '/^SMOKE_DIR=""$/{copy=1} copy{print} /^trap cleanup EXIT$/{exit}' "$ROOT/scripts/deploy-gateway-release.sh" >"$TMP_ROOT/cleanup-helpers.sh"
 cat >"$TMP_ROOT/cleanup-trap.test.sh" <<'EOF'
@@ -30,14 +26,19 @@ source "$HELPERS"
 SMOKE_PID=424242
 SMOKE_DIR=""
 stop_smoke() { echo stop-called >&2; return 1; }
-cleanup
+trap cleanup EXIT
+exit "$ORIGINAL_STATUS"
 EOF
 chmod +x "$TMP_ROOT/cleanup-trap.test.sh"
-HELPERS="$TMP_ROOT/cleanup-helpers.sh" bash "$TMP_ROOT/cleanup-trap.test.sh" 2>"$TMP_ROOT/cleanup-trap.log"
-cleanup_status=$?
-[[ "$cleanup_status" -eq 1 ]] && grep -q 'ERROR: release smoke process group cleanup failed' "$TMP_ROOT/cleanup-trap.log" \
-  && echo '  ok: cleanup trap propagates a smoke process-group teardown failure' \
-  || fail 'cleanup trap propagates a smoke process-group teardown failure'
+for original_status in 0 7; do
+  expected_status=1
+  [[ "$original_status" -ne 0 ]] && expected_status="$original_status"
+  HELPERS="$TMP_ROOT/cleanup-helpers.sh" ORIGINAL_STATUS="$original_status" bash "$TMP_ROOT/cleanup-trap.test.sh" 2>"$TMP_ROOT/cleanup-trap.log"
+  actual_status=$?
+  [[ "$actual_status" -eq "$expected_status" ]] && grep -q 'ERROR: release smoke process group cleanup failed' "$TMP_ROOT/cleanup-trap.log" \
+    && echo "  ok: EXIT trap reports teardown failure and preserves exit $original_status as $expected_status" \
+    || fail "EXIT trap reports teardown failure and preserves exit $original_status as $expected_status"
+done
 
 # --- stubs --------------------------------------------------------------------------------------------------
 make_stubs() {

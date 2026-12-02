@@ -132,14 +132,15 @@ stop_smoke() {
 }
 cleanup() {
   local status=$?
+  trap - EXIT
   if [[ -n "$SMOKE_PID" ]]; then
     if ! stop_smoke; then
       echo "ERROR: release smoke process group cleanup failed; refusing to report a clean deployment result" >&2
-      status=1
+      [[ "$status" -ne 0 ]] || status=1
     fi
   fi
   if [[ -n "$SMOKE_DIR" ]]; then rm -rf "$SMOKE_DIR"; fi
-  return "$status"
+  exit "$status"
 }
 trap cleanup EXIT
 
