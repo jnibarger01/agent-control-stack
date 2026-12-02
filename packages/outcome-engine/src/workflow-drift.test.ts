@@ -47,6 +47,16 @@ describe("external merge exposure model", () => {
     const dependabot = workflows.find(({ name }) => name === "dependabot-auto-merge.yml")?.text ?? "";
     expect(dependabot).toMatch(/dependabot\[bot\]/u);
     expect(dependabot).toMatch(/gh pr merge[^\n]*--auto[^\n]*--squash|--auto[^\n]*--squash/u);
+    // Dependabot must require the same named, app-bound contexts and the
+    // Actions-cannot-approve attestation as the owner classifier.
+    expect(dependabot).toContain("prc_required_check_specs_valid");
+    expect(dependabot).toContain(
+      "ATTESTED_ACTIONS_CANNOT_APPROVE: ${{ vars.ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS }}"
+    );
+    expect(dependabot).toContain('[[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]]');
+    expect(dependabot).not.toMatch(/select\(\.integration_id != null\)\] \| length > 0/u);
+    expect(dependabot).toContain("GH_REPO: ${{ github.repository }}");
+    expect(dependabot).toContain("github.event.pull_request.user.login == 'dependabot[bot]'");
   });
 
   it("never reports exposure as none", () => {
