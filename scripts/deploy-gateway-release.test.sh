@@ -94,6 +94,7 @@ echo "journal line from stub"
 EOF
   cat >"$nodebin/node" <<EOF
 #!/usr/bin/env bash
+if [[ "\$1" == --version ]]; then echo v24.16.0; exit 0; fi
 case "\$1" in
   *db-ops.mjs)
     echo "db-ops \$*" >>"\$SANDBOX/calls.log"
