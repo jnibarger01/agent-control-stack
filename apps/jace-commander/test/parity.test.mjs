@@ -57,6 +57,7 @@ const standaloneRefused = names.filter((name) => !standaloneAllowed.includes(nam
 
 const managed = await connect('managed');
 const standalone = await connect('standalone');
+const secondManagedSession = await connect('managed');
 
 await test('golden: 47 tools, 24 standalone-allowed, 23 refused (Herdr is capability-only)', () => {
   assert.equal(names.length, 47);
@@ -96,6 +97,17 @@ await test('managed: a valid capability for a non-approval tool runs, is single-
   assert.equal(replay.structuredContent.error.code, 'JC_CAPABILITY_NONCE_REPLAY');
 });
 
+await test('managed: a capability replayed from a second MCP session is denied', async () => {
+  const args = {};
+  const capability = issuer.mint('herdr_status', args);
+  const firstSession = await managed.callTool({ name: 'herdr_status', arguments: args, _meta: { acsCapability: capability } });
+  assert.equal(firstSession.isError, undefined, JSON.stringify(firstSession.structuredContent));
+  const secondSession = await secondManagedSession.callTool({ name: 'herdr_status', arguments: args, _meta: { acsCapability: capability } });
+  assert.equal(secondSession.isError, true);
+  assert.equal(secondSession.structuredContent.error.code, 'JC_CAPABILITY_NONCE_REPLAY');
+  assert.equal(secondSession._meta.acsAuthorization.decision, 'denied');
+});
+
 await test('managed: privileged_exec without a capability never reaches the helper; with one it is delegated to it', async () => {
   const denied = await managed.callTool({ name: 'privileged_exec', arguments: { argv: ['/usr/bin/id'] } });
   assert.equal(denied.structuredContent.error.code, 'JC_CAPABILITY_MISSING');
@@ -131,6 +143,7 @@ await test('standalone: allowed tools need no capability and report not-required
 });
 
 await managed.close();
+await secondManagedSession.close();
 await standalone.close();
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`\njace-commander parity: ${passed} passed`);

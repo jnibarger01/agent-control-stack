@@ -27,12 +27,14 @@ and compare the runtime identity with the separately governed registry.
 ## Seal a new staged artifact
 
 Build from the exact reviewed commit, install its locked dependencies, and place
-the artifact beneath `/absolute/releases/_staging/<unique-label>`. Pin Node at
-`/absolute/releases/_node/<version>/bin/node`. Then create and verify metadata:
+ACS staging artifacts beneath `$HOME/.local/lib/acs-gateway/releases/_staging/<unique-label>`
+(or the configured `ACS_RELEASES_DIR`). The local deployment default pins Node at
+`$HOME/.cache/acs-toolchain/node-v24.16.0/bin/node` (`ACS_RELEASE_NODE_DIR` overrides it).
+Then create and verify metadata:
 
 ```bash
-npm run release:integrity -- create /absolute/releases/_staging/<unique-label> <full-commit-sha> /absolute/releases/_node/v24.18.0/bin/node acs
-npm run release:integrity -- verify /absolute/releases/_staging/<unique-label> --allow-staging
+npm run release:integrity -- create "$HOME/.local/lib/acs-gateway/releases/_staging/<unique-label>" <full-commit-sha> "$HOME/.cache/acs-toolchain/node-v24.16.0/bin/node" acs
+npm run release:integrity -- verify "$HOME/.local/lib/acs-gateway/releases/_staging/<unique-label>" --allow-staging
 ```
 
 Choose `dc` or `gateway` for those components. Creation refuses either existing

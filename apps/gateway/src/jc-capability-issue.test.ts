@@ -207,6 +207,72 @@ describe("POST /jc/capability/issue (acs.jc.v1)", () => {
       expect(signatureValid(ctx, capability)).toBe(true);
     }));
 
+  it("issues process.read capabilities for all Herdr read tools without execution approval", () =>
+    withGateway(async (ctx) => {
+      const fixtures = [
+        ["herdr_status", {}],
+        ["herdr_terminals", { all: true }],
+        ["herdr_read", { terminal: "t1", lines: 7 }]
+      ] as const;
+      for (const [tool, args] of fixtures) {
+        const wrongBridge = await issue(ctx, tool, args as Record<string, unknown>, DC_BRIDGE_TOKEN);
+        expect(wrongBridge.statusCode, `${tool}: ${wrongBridge.body}`).toBe(403);
+        expect(wrongBridge.json().code).toBe("jc_bridge_identity_required");
+
+        const response = await issue(ctx, tool, args as Record<string, unknown>);
+        expect(response.statusCode, `${tool}: ${response.body}`).toBe(200);
+        const capability = response.json().capability;
+        expect(capability.payload).toMatchObject({
+          version: "acs.jc.v1",
+          audience: "jace-commander",
+          toolName: tool,
+          normalizedArguments: args,
+          scopes: ["process.read"]
+        });
+        expect(capability.payload.approvalId).toBeUndefined();
+        expect(capability.payload.approvedByActorId).toBeUndefined();
+        expect(signatureValid(ctx, capability)).toBe(true);
+
+        const db = new DatabaseSync(ctx.dbPath);
+        try {
+          const row = db
+            .prepare(
+              "SELECT tool_name, approval_id, approved_by_actor_id FROM jace_commander_capability_issuances WHERE tool_name = ?"
+            )
+            .get(tool) as { tool_name: string; approval_id: string | null; approved_by_actor_id: string | null };
+          expect(row).toEqual({ tool_name: tool, approval_id: null, approved_by_actor_id: null });
+        } finally {
+          db.close();
+        }
+      }
+    }));
+
+  it("rejects malformed arguments for every Herdr tool before capability issuance", () =>
+    withGateway(async (ctx) => {
+      const invalid = [
+        ["herdr_status", { extra: true }],
+        ["herdr_terminals", { all: "yes" }],
+        ["herdr_read", { terminal: "t1", lines: 2001 }],
+        ["herdr_prompt", { terminal: "t1", text: "" }],
+        ["herdr_orchestrate", { task: "inspect", agent: "shell" }]
+      ] as const;
+      for (const [tool, args] of invalid) {
+        const response = await issue(ctx, tool, args as Record<string, unknown>);
+        expect(response.statusCode, `${tool}: ${response.body}`).toBe(400);
+        expect(response.json().code).toBe("jace_commander_argument_invalid");
+        expect(response.json().capability).toBeUndefined();
+      }
+      const db = new DatabaseSync(ctx.dbPath);
+      try {
+        const rows = db
+          .prepare("SELECT COUNT(*) AS count FROM jace_commander_capability_issuances WHERE tool_name LIKE 'herdr_%'")
+          .get() as { count: number };
+        expect(rows.count).toBe(0);
+      } finally {
+        db.close();
+      }
+    }));
+
   it("denies unknown tools and invalid arguments deterministically", () =>
     withGateway(async (ctx) => {
       const unknown = await issue(ctx, "unknown_native_tool", { command: "id" });
@@ -436,6 +502,12 @@ describe("POST /jc/capability/issue: every approval-gated tool (B2 self-approval
         const fixtures = argsFor(ctx.root);
         for (const tool of GATED) {
           const { args, fields } = fixtures[tool]!;
+          if (tool === "herdr_prompt" || tool === "herdr_orchestrate") {
+            expect(jaceCommanderToolPolicy(tool)).toMatchObject({ scopes: ["process.exec"], requiresApproval: true });
+            const wrongBridge = await issue(ctx, tool, args, DC_BRIDGE_TOKEN);
+            expect(wrongBridge.statusCode, `${tool}: ${wrongBridge.body}`).toBe(403);
+            expect(wrongBridge.json().code).toBe("jc_bridge_identity_required");
+          }
           const held = await issue(ctx, tool, args);
           expect(held.statusCode, `${tool}: ${held.body}`).toBe(409);
           const pending = held.json();

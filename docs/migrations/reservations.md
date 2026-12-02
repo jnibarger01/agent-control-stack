@@ -12,7 +12,7 @@ name, or when a reserved version's SQL file ships without being registered.
 
 ## Current reservations (inventory of 2026-11-29)
 
-Shipped on `origin/main` (`688ad225`): `001–074`, `076–078` (max shipped = `078`).
+Shipped on `origin/main` before this change: `001–074`, `076–078` (max shipped = `078`). This change adds `084–086` for the Herdr capability catalog.
 
 | Version | Name                              | Lineage / PR                                                                       | Status of the claim                                                         |
 | ------- | --------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -22,17 +22,10 @@ Shipped on `origin/main` (`688ad225`): `001–074`, `076–078` (max shipped = `
 | 081     | `black_box_durable`               | JC kernel witness (`feat/jc-kernel-witness-*`, #465)                               | Reserved (renumbered from 079)                                              |
 | 082     | `black_box_transactional_worm_v2` | JC kernel witness (`feat/jc-kernel-witness-*`, #465)                               | Reserved (renumbered from 080)                                              |
 | 083     | (retired / held empty)            | Superseded draft retry-fence slot (#465 / #467); moved to `088` above `084–087`    | Held retired so no branch reuses 083 below 084–087                          |
-| 084     | `jc_herdr_readonly_tools`         | JC Herdr read-only tools (`feat/jc-herdr-readonly-20261127` #471)                  | Active open PR #471                                                         |
-| 085     | `jc_herdr_agent_tools`            | JC Herdr agent tools (`feat/jc-herdr-readonly-20261127` #471)                      | Active open PR #471                                                         |
-| 086     | `jc_herdr_approval_issuances`     | JC Herdr approval issuances (`feat/jc-herdr-readonly-20261127` #471)               | Active open PR #471                                                         |
 | 087     | `jc_herdr_control_tools`          | JC Herdr control tools (`feat/jc-herdr-orchestration-20261128`)                    | Active orchestration branch                                                 |
 | 088     | `retry_fence_cleanup_evidence`    | ACS Rust migration (`088_retry_fence_cleanup_evidence.sql`, ADR-0032 retry fence)  | **Reserved for ACS Rust retry-fence / cleanup-evidence migration (above 087)** |
 
-Ordering rationale: PR #471 (`084–086`) and `feat/jc-herdr-orchestration-20261128` (`087`) claimed `084–087` after
-the earlier `083` draft reservation (#465 / #467). Because `database-health.ts` rejects any unshipped forward-compatible
-migration whose version is `<= highestShipped` if `084–087` land first, the ACS Rust retry-fence / cleanup-evidence
-migration moves cleanly to **`088`** (`088_retry_fence_cleanup_evidence.sql`) and holds `083` retired. No shipped
-migration (`001–078`) or historical checksum changes.
+Ordering rationale: this change ships `084–086` for Herdr read-only, agent, and approval-issuance support; `feat/jc-herdr-orchestration-20261128` retains `087` for separate control tools. Because `database-health.ts` requires any forward-compatible unshipped row to be above `highestShipped`, the ACS Rust retry-fence / cleanup-evidence migration remains at `088`, and `083` remains retired. No shipped migration (`001–078`) or historical checksum is changed.
 
 ## Procedure
 

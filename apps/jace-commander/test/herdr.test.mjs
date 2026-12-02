@@ -119,7 +119,37 @@ try {
   assert.equal((await createHerdrHandlers({ env: envFor({ HC_SESSION: '../x' }), workload: workload() }).terminals({})).error.kind, 'invalid_config');
   assert.equal((await createHerdrHandlers({ env: envFor({ HC_SOCKET: 'rel.sock' }), workload: workload() }).terminals({})).error.kind, 'invalid_config');
 
-  // 7. Socket resolution mirrors herdr-core.
+  // 7. A missing session socket never falls back to the default session, and a socket owned by another OS uid is refused.
+  await fs.rm(record('argv.json'), { force: true });
+  const otherSession = await createHerdrHandlers({ env: envFor({ HC_SESSION: 'other' }), workload: workload() }).terminals({});
+  assert.equal(otherSession.error?.kind, 'core_unreachable', 'a different session cannot fall back to default.sock');
+  await assert.rejects(fs.access(record('argv.json')), 'hc must not run without the requested session socket');
+
+  // A second live core session is not interchangeable with the first one.
+  // Each session has its own socket and handler, and hc receives only the
+  // explicitly selected session and socket.
+  const secondSocketPath = path.join(runDir, 'herdr-core', 'second.sock');
+  const secondCore = net.createServer();
+  await new Promise((resolve) => secondCore.listen(secondSocketPath, resolve));
+  try {
+    await fakeHc('{"terminals":[{"id":"second-only"}]}');
+    const secondSession = createHerdrHandlers({ env: envFor({ HC_SESSION: 'second' }), workload: workload() });
+    const secondResult = await secondSession.terminals({});
+    assert.equal(secondResult.ok, true, JSON.stringify(secondResult));
+    assert.deepEqual(await readJson('argv.json'), ['ls', '--json']);
+    assert.equal((await readJson('env.json')).HC_SESSION, 'second');
+    assert.equal((await readJson('env.json')).HC_SOCKET, secondSocketPath);
+  } finally {
+    await new Promise((resolve, reject) => secondCore.close((error) => error ? reject(error) : resolve()));
+  }
+
+  const otherUid = (typeof process.getuid === 'function' ? process.getuid() : 1000) + 1;
+  await fs.rm(record('argv.json'), { force: true });
+  const wrongOwner = await createHerdrHandlers({ env: envFor(), workload: workload(), uid: otherUid }).terminals({});
+  assert.equal(wrongOwner.error?.kind, 'core_unreachable', 'a socket owned by another OS uid is refused');
+  await assert.rejects(fs.access(record('argv.json')), 'hc must not run for a socket owned by another OS uid');
+
+  // 8. Socket resolution mirrors herdr-core.
   assert.deepEqual(resolveHerdrSocket({ HC_SOCKET: '/s/x.sock', HC_SESSION: 'w' }, 1000), { ok: true, socket: '/s/x.sock', session: 'w' });
   assert.deepEqual(resolveHerdrSocket({ XDG_RUNTIME_DIR: '/r', HC_SESSION: 'w' }, 1000), { ok: true, socket: '/r/herdr-core/w.sock', session: 'w' });
   assert.deepEqual(resolveHerdrSocket({ HOME: '/h' }, 1000, () => true), { ok: true, socket: '/run/user/1000/herdr-core/default.sock', session: 'default' });

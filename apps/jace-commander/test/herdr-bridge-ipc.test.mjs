@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +21,17 @@ const heredrEnv = {...env,HERDR_ENV:'1',HERDR_WORKSPACE_ID:'w7',HERDR_TAB_ID:'w7
 const socket = path.join(home,'projects','.jc-herdr-bridge','herdr.sock');
 let server;
 const heldClients = [];
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  if (child.exitCode === null && child.signalCode === null) await exited;
+}
+// Regression: attaching an exit listener after an already-exited process
+// leaves top-level await unsettled and Node exits with code 13.
+const alreadyExited = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
+await once(alreadyExited, 'exit');
+await stopChild(alreadyExited);
 const run = (mode,...args)=>{
   return execFileSync(process.execPath,[script,mode,...args],{env,encoding:'utf8',timeout:5000}).trim();
 };
@@ -65,6 +77,6 @@ try {
   console.log('Herdr IPC: structured JSON, bounded read, private socket, denied writes PASS');
 } finally {
   for (const c of heldClients) c.destroy();
-  if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}
+  if(server) await stopChild(server);
   fs.rmSync(root,{recursive:true,force:true});
 }

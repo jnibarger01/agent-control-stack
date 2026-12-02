@@ -63,12 +63,19 @@ if [[ -n "${ACS_DEPLOY_PREBUILT_STAGE:-}" && "$IN_SANDBOX" -ne 1 ]]; then
 fi
 
 REPO="$(git rev-parse --show-toplevel)"
-RELEASES="${ACS_RELEASES_DIR:-$HOME/releases}"
-NODE_BIN_DIR="${ACS_RELEASE_NODE_DIR:-$RELEASES/_node/v24.18.0/bin}"
-UNIT="${ACS_GATEWAY_UNIT:-acs-gateway.service}"
+# Defaults follow the active stable-install user service. The release directory
+# retains the `acs/` component parent required by release-integrity.
+RELEASES="${ACS_RELEASES_DIR:-$HOME/.local/lib/acs-gateway/releases}"
+NODE_BIN_DIR="${ACS_RELEASE_NODE_DIR:-$HOME/.cache/acs-toolchain/node-v24.16.0/bin}"
+UNIT="${ACS_GATEWAY_UNIT:-acs-recovery.service}"
 UNIT_DIR="$HOME/.config/systemd/user"
 DROPIN_DIR="$UNIT_DIR/$UNIT.d"
-ENV_FILE="${ACS_GATEWAY_ENV_FILE:-$HOME/.config/agent-control-stack/gateway.env}"
+RELEASE_DROPIN_NAME="${ACS_RELEASE_DROPIN_NAME:-99-z-immutable-release.conf}"
+[[ "$RELEASE_DROPIN_NAME" =~ ^[0-9]{2}-[a-zA-Z0-9][a-zA-Z0-9._-]*\.conf$ ]] || { echo "invalid ACS_RELEASE_DROPIN_NAME" >&2; exit 2; }
+ENV_FILE="${ACS_GATEWAY_ENV_FILE:-$HOME/.config/acs/acs-gateway.env}"
+# systemd loads the stable-install env file after the base file, so it wins on
+# duplicate keys (notably ACS_DB_PATH). Set this override to empty to omit it.
+STABLE_ENV_FILE="${ACS_GATEWAY_STABLE_ENV_FILE-$HOME/.config/acs/stable-install/acs.env}"
 DISPATCH_ROOTS="${ACS_AGENT_REPO_ROOTS:-$HOME/projects}"
 # Whether the INSTALLED gateway may launch host coding CLIs. Off unless the operator says so; the smoke test always runs
 # with dispatch on (it uses a copy of the database and an isolated HOME) so the route stays covered.
@@ -127,13 +134,17 @@ export PATH="$NODE_BIN_DIR:$PATH"
 set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+if [[ -n "$STABLE_ENV_FILE" ]]; then
+  # shellcheck disable=SC1090
+  source "$STABLE_ENV_FILE"
+fi
 set +a
-LIVE_DB="${ACS_DB_PATH:?ACS_DB_PATH missing from $ENV_FILE}"
+LIVE_DB="${ACS_DB_PATH:?ACS_DB_PATH missing from the effective gateway environment files}"
 # The gateway resolves a relative ACS_DB_PATH against its systemd WorkingDirectory, which this deploy changes to the new
 # release directory. The lock, backup and automatic restore below would then act on a different file than the live
 # database (a rollback could "succeed" while the real database stays migrated). Refuse before touching anything.
 if [[ "$LIVE_DB" != /* ]]; then
-  echo "ACS_DB_PATH in $ENV_FILE must be an absolute path (got '$LIVE_DB'): a relative path resolves differently for the gateway than for this deploy" >&2
+  echo "ACS_DB_PATH from the effective gateway environment must be an absolute path (got '$LIVE_DB'): a relative path resolves differently for the gateway than for this deploy" >&2
   exit 2
 fi
 
@@ -163,13 +174,16 @@ log "smoke test on 127.0.0.1:$SMOKE_PORT against a copy of the live database"
 SMOKE_DIR="$(mktemp -d)"
 sqlite3 "$LIVE_DB" ".backup '$SMOKE_DIR/control.db'"
 
-SMOKE_TOKEN="${ACS_GATEWAY_TOKEN:-}"
+# Use a throwaway, least-privilege credential for the copied-DB smoke gateway; never reuse or print a production token.
+SMOKE_TOKEN="$("$NODE_BIN_DIR/node" --input-type=module -e 'import { randomBytes } from "node:crypto"; process.stdout.write(randomBytes(32).toString("hex"));')"
+SMOKE_CREDENTIALS_JSON="$(printf '[{"id":"acs-release-smoke","token":"%s","actor":"user","actorId":"acs-release-smoke","roles":["operator"],"scopes":["acs:read","acs:write"]}]' "$SMOKE_TOKEN")"
 (
   cd "$STAGE"
   # No Desktop Commander or tunnel wiring: the smoke gateway must not contend with the live runtime.
   for name in $(compgen -e | grep -E '^ACS_(DESKTOP_COMMANDER|JACE_COMMANDER)_'); do unset "$name"; done
   export HOME="$SMOKE_DIR/home" && mkdir -p "$HOME"
   export ACS_DB_PATH="$SMOKE_DIR/control.db" HOST=127.0.0.1 PORT="$SMOKE_PORT"
+  export ACS_GATEWAY_TOKEN="$SMOKE_TOKEN" ACS_GATEWAY_CREDENTIALS_JSON="$SMOKE_CREDENTIALS_JSON"
   unset ACS_EXECUTION_BACKEND
   export ACS_AGENT_DISPATCH_ENABLED=1 ACS_AGENT_REPO_ROOTS="$DISPATCH_ROOTS" ACS_ACTOR_DISCOVERY_INTERVAL_MS=2000
   export PATH="$AGENT_PATH"
@@ -230,7 +244,7 @@ if [[ "$RESUME" -eq 0 ]]; then
 else
   echo "--resume: no new database backup (the database may already be migrated; keep the earlier pre-$SHORT backup)"
 fi
-RELEASE_DROPIN="$DROPIN_DIR/40-immutable-release.conf"
+RELEASE_DROPIN="$DROPIN_DIR/$RELEASE_DROPIN_NAME"
 DISPATCH_DROPIN="$DROPIN_DIR/50-agent-dispatch.conf"
 # Remember what existed before this deploy. On a first deployment there is no release drop-in to restore, and rollback must
 # then REMOVE the one this run installs, or it would start the failed release again.
@@ -288,7 +302,7 @@ rollback() {
   # --writers-stopped is an attestation, so earn it: the unit must really be stopped and no other process may hold the
   # database. Otherwise an idle writer could slip past the restore tool's momentary lock check and keep writing the
   # replaced database (or its old inode). Failing any of this leaves everything stopped for an operator.
-  local stop_ok=1 holders="" restored=0 reason=""
+  local stop_ok=1 holders="" restored=0 reason="" checkpoint_result="" checkpoint_busy="" checkpoint_log="" checkpointed="" journal_mode="" prev_dir="$PREV_WORKDIR"
   systemctl --user stop "$UNIT" || stop_ok=0
   if systemctl --user is-active --quiet "$UNIT"; then stop_ok=0; fi
   if [[ "$stop_ok" -eq 1 ]]; then holders="$(db_open_by_others "$LIVE_DB")"; fi
@@ -298,21 +312,40 @@ rollback() {
   elif [[ -n "$holders" ]]; then
     reason="the database is still open by other process(es): $(printf '%s' "$holders" | tr '\n' ' '). Leaving $UNIT STOPPED"
   else
-    # Restore with the PREVIOUS release's tool: it verifies the backup against the numbering that release wrote.
-    # The new release's tool rejects a pre-migration backup as migration_missing.
-    local prev_dir="$PREV_WORKDIR"
-    if [[ ( -z "$prev_dir" || ! -f "$prev_dir/scripts/db-ops.mjs" ) && -f "$RELEASE_DROPIN.pre-$SHORT-$STAMP" ]]; then
-      prev_dir="$(sed -n 's/^WorkingDirectory=//p' "$RELEASE_DROPIN.pre-$SHORT-$STAMP" | head -1)"
-    fi
-    # Never fall back to the NEW release's tool ($FINAL): it is the release that just failed. Without a previous
-    # release's db-ops, fail closed and leave the restore to an operator.
-    if [[ "$prev_dir" == "$FINAL" ]]; then prev_dir=""; fi
-    if [[ -z "$prev_dir" || ! -f "$prev_dir/scripts/db-ops.mjs" ]]; then
-      reason="no previous release db-ops was found (the new release's tool is never used for rollback). Leaving $UNIT STOPPED"
-    elif node "$prev_dir/scripts/db-ops.mjs" restore "$BACKUP_DB" "$LIVE_DB" --replace --writers-stopped; then
-      restored=1
+    # SQLite can leave WAL/SHM sidecars after the last gateway exits. The restore helper deliberately refuses to
+    # replace a database while any sidecar exists, so checkpoint and switch the stopped target to DELETE mode first.
+    # Do this only after the unit and all other database holders have been verified stopped; never unlink sidecars.
+    if ! checkpoint_result="$(sqlite3 -noheader "$LIVE_DB" 'PRAGMA wal_checkpoint(TRUNCATE);')"; then
+      reason="the database WAL checkpoint failed. Leaving $UNIT STOPPED"
     else
-      reason="the restore failed. Leaving $UNIT STOPPED"
+      IFS='|' read -r checkpoint_busy checkpoint_log checkpointed <<<"$checkpoint_result"
+      if [[ "$checkpoint_busy" != "0" || -z "$checkpointed" || "$checkpoint_log" != "$checkpointed" ]]; then
+        reason="the database WAL checkpoint was incomplete ($checkpoint_result). Leaving $UNIT STOPPED"
+      elif ! journal_mode="$(sqlite3 -noheader "$LIVE_DB" 'PRAGMA journal_mode=DELETE;')"; then
+        reason="the database journal mode could not be switched to DELETE. Leaving $UNIT STOPPED"
+      elif [[ "${journal_mode,,}" != "delete" ]]; then
+        reason="the database journal mode did not switch to DELETE (got '$journal_mode'). Leaving $UNIT STOPPED"
+      elif [[ -e "$LIVE_DB-journal" || -e "$LIVE_DB-wal" || -e "$LIVE_DB-shm" ]]; then
+        reason="database sidecars remain after checkpoint. Leaving $UNIT STOPPED"
+      fi
+    fi
+
+    if [[ -z "$reason" ]]; then
+      # Restore with the PREVIOUS release's tool: it verifies the backup against the numbering that release wrote.
+      # The new release's tool rejects a pre-migration backup as migration_missing.
+      if [[ ( -z "$prev_dir" || ! -f "$prev_dir/scripts/db-ops.mjs" ) && -f "$RELEASE_DROPIN.pre-$SHORT-$STAMP" ]]; then
+        prev_dir="$(sed -n 's/^WorkingDirectory=//p' "$RELEASE_DROPIN.pre-$SHORT-$STAMP" | head -1)"
+      fi
+      # Never fall back to the NEW release's tool ($FINAL): it is the release that just failed. Without a previous
+      # release's db-ops, fail closed and leave the restore to an operator.
+      if [[ "$prev_dir" == "$FINAL" ]]; then prev_dir=""; fi
+      if [[ -z "$prev_dir" || ! -f "$prev_dir/scripts/db-ops.mjs" ]]; then
+        reason="no previous release db-ops was found (the new release's tool is never used for rollback). Leaving $UNIT STOPPED"
+      elif node "$prev_dir/scripts/db-ops.mjs" restore "$BACKUP_DB" "$LIVE_DB" --replace --writers-stopped; then
+        restored=1
+      else
+        reason="the restore failed. Leaving $UNIT STOPPED"
+      fi
     fi
   fi
 
@@ -337,9 +370,9 @@ cat >"$RELEASE_DROPIN" <<EOF
 [Service]
 WorkingDirectory=$FINAL
 ExecStartPre=
-ExecStartPre=$RELEASES/_node/v24.18.0/bin/node $FINAL/scripts/release-integrity.mjs verify $FINAL
+ExecStartPre=$NODE_BIN_DIR/node $FINAL/scripts/release-integrity.mjs verify $FINAL
 ExecStart=
-ExecStart=$RELEASES/_node/v24.18.0/bin/node $FINAL/apps/gateway/dist/cli.js
+ExecStart=$NODE_BIN_DIR/node $FINAL/apps/gateway/dist/cli.js
 EOF
 cat >"$DISPATCH_DROPIN" <<EOF
 [Service]
@@ -359,9 +392,13 @@ fi
 
 log "verify live roster"
 sleep 5
+if [[ -n "${ACS_GATEWAY_TOKEN:-}" ]]; then
 live_online="$(curl -fsS -m 5 -H "authorization: Bearer ${ACS_GATEWAY_TOKEN:-}" "$BASE_URL/api/agents" \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s).agents??[];console.log(a.filter(x=>x.status==="AVAILABLE").length)})' || echo 0)"
 echo "live gateway: $live_online agent(s) AVAILABLE"
+else
+  echo "live gateway roster check skipped: ACS_GATEWAY_TOKEN is not set in the deployment environment"
+fi
 echo
 echo "Deployed $RELEASE_NAME. Database backup: $BACKUP_DB"
 if [[ "$HAD_RELEASE_DROPIN" -eq 1 ]]; then rel_step="restore $RELEASE_DROPIN.pre-$SHORT-$STAMP over $RELEASE_DROPIN"; else rel_step="remove $RELEASE_DROPIN"; fi
