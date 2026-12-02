@@ -131,10 +131,15 @@ stop_smoke() {
   SMOKE_PID=""
 }
 cleanup() {
-  # Must return 0: this is the EXIT trap, and a false last test would turn a successful run into exit 1.
-  if [[ -n "$SMOKE_PID" ]]; then stop_smoke || true; fi
+  local status=$?
+  if [[ -n "$SMOKE_PID" ]]; then
+    if ! stop_smoke; then
+      echo "ERROR: release smoke process group cleanup failed; refusing to report a clean deployment result" >&2
+      status=1
+    fi
+  fi
   if [[ -n "$SMOKE_DIR" ]]; then rm -rf "$SMOKE_DIR"; fi
-  return 0
+  return "$status"
 }
 trap cleanup EXIT
 
