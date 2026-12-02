@@ -196,7 +196,7 @@ sqlite3 "$LIVE_DB" ".backup '$SMOKE_DIR/control.db'"
 
 # Use a throwaway, least-privilege credential for the copied-DB smoke gateway; never reuse or print a production token.
 SMOKE_TOKEN="$("$NODE_BIN_DIR/node" --input-type=module -e 'import { randomBytes } from "node:crypto"; process.stdout.write(randomBytes(32).toString("hex"));')"
-SMOKE_CREDENTIALS_JSON="$(printf '[{"id":"acs-release-smoke","token":"%s","actor":"user","actorId":"acs-release-smoke","roles":["operator"],"scopes":["acs:read","acs:write"]}]' "$SMOKE_TOKEN")"
+SMOKE_CREDENTIALS_JSON="$(printf '[{"id":"acs-release-smoke","token":"%s","actor":"user","actorId":"acs-release-smoke","roles":["operator"],"scopes":["acs:read","acs:write","acs:approve"]}]' "$SMOKE_TOKEN")"
 (
   cd "$STAGE"
   # No Desktop Commander or tunnel wiring: the smoke gateway must not contend with the live runtime.
