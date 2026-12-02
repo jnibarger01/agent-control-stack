@@ -20,8 +20,7 @@ import {
   executorLeaseRequired,
   releaseJcExecutorLease,
   renewJcExecutorLease,
-  resolveJcReleaseIdentity,
-  startManagedJcExecutorLease,
+  verifyJcReleaseIdentity,
 } from '../dist/executor-lease.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -195,16 +194,104 @@ test('release removes only a lease this process still owns', () => {
   assert.equal(readLease(dir).instanceId, 'other-owner');
 });
 
-test('release identity comes from the spelled entrypoint and its RELEASE.json', () => {
-  const root = tmpDir();
-  fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'dist', 'cli.js'), '');
-  fs.writeFileSync(path.join(root, 'RELEASE.json'), JSON.stringify({ version: '1.0.0', commit: '607128e5fee9' }));
-  assert.deepEqual(resolveJcReleaseIdentity(path.join(root, 'dist', 'cli.js')), { releaseRoot: root, releaseCommit: '607128e5fee9' });
+/** Stages <base>/releases/1.0.0-<commit>/{dist/cli.js,RELEASE.json} plus <base>/current, as install-user-release.sh does. */
+function stageRelease({ commit = '607128e5fee9', metadata } = {}) {
+  const base = fs.realpathSync(tmpDir());
+  const rel = path.join(base, 'releases', `1.0.0-${commit}`);
+  fs.mkdirSync(path.join(rel, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(rel, 'dist', 'cli.js'), '');
+  if (metadata !== null) {
+    fs.writeFileSync(path.join(rel, 'RELEASE.json'), metadata ?? JSON.stringify({ version: '1.0.0', commit }));
+  }
+  fs.symlinkSync(rel, path.join(base, 'current'));
+  return { base, rel, current: path.join(base, 'current') };
+}
 
-  const bare = tmpDir();
-  fs.mkdirSync(path.join(bare, 'dist'), { recursive: true });
-  assert.equal(resolveJcReleaseIdentity(path.join(bare, 'dist', 'cli.js')), undefined, 'no RELEASE.json means no release identity');
+/** A development checkout: apps/jace-commander/dist/cli.js, even with a plausible RELEASE.json. */
+function stageCheckout(base = fs.realpathSync(tmpDir())) {
+  const app = path.join(base, 'checkout', 'apps', 'jace-commander');
+  fs.mkdirSync(path.join(app, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(app, 'dist', 'cli.js'), '');
+  fs.writeFileSync(path.join(app, 'RELEASE.json'), JSON.stringify({ version: '1.0.0', commit: '607128e5fee9' }));
+  return app;
+}
+
+const refusedWith = (entrypoint, reason, message) => {
+  const result = verifyJcReleaseIdentity(entrypoint);
+  assert.equal(result.ok, false, `${message}: ${JSON.stringify(result)}`);
+  assert.equal(result.reason, reason, `${message}: ${JSON.stringify(result)}`);
+};
+
+test('an installed release is verified through current and through releases/<id>, keeping the spelled root', () => {
+  const { rel, current } = stageRelease();
+  assert.deepEqual(verifyJcReleaseIdentity(path.join(current, 'dist', 'cli.js')), { ok: true, releaseRoot: current, releaseCommit: '607128e5fee9' });
+  assert.deepEqual(verifyJcReleaseIdentity(path.join(rel, 'dist', 'cli.js')), { ok: true, releaseRoot: rel, releaseCommit: '607128e5fee9' });
+  const full = stageRelease({ commit: '607128e5fee9607128e5fee9607128e5fee9abcd' });
+  assert.equal(verifyJcReleaseIdentity(path.join(full.current, 'dist', 'cli.js')).ok, true, 'a full 40-hex commit is accepted');
+});
+
+test('REGRESSION (PR #450 Codex P2): a development checkout is refused, even with a valid-looking RELEASE.json', () => {
+  refusedWith(path.join(stageCheckout(), 'dist', 'cli.js'), 'not-an-installed-release', 'dev checkout');
+});
+
+test('a current link pointed at a development checkout is refused', () => {
+  const { base } = stageRelease();
+  const app = stageCheckout(base);
+  fs.rmSync(path.join(base, 'current'));
+  fs.symlinkSync(app, path.join(base, 'current'));
+  refusedWith(path.join(base, 'current', 'dist', 'cli.js'), 'release-root-escapes-releases-dir', 'current -> checkout');
+});
+
+test('a release whose dist/cli.js links back into a checkout is refused', () => {
+  const { base, rel, current } = stageRelease();
+  const app = stageCheckout(base);
+  fs.rmSync(path.join(rel, 'dist'), { recursive: true });
+  fs.symlinkSync(path.join(app, 'dist'), path.join(rel, 'dist'));
+  refusedWith(path.join(current, 'dist', 'cli.js'), 'entrypoint-escapes-release', 'dist -> checkout');
+});
+
+test('a vendored copy under node_modules is refused', () => {
+  const base = fs.realpathSync(tmpDir());
+  const vendored = path.join(base, 'node_modules', 'jc', 'releases', '1.0.0-607128e5fee9');
+  fs.mkdirSync(path.join(vendored, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(vendored, 'dist', 'cli.js'), '');
+  fs.writeFileSync(path.join(vendored, 'RELEASE.json'), JSON.stringify({ commit: '607128e5fee9' }));
+  refusedWith(path.join(vendored, 'dist', 'cli.js'), 'vendored-runtime', 'vendored');
+});
+
+test('missing, unreadable or non-commit release metadata refuses and never falls back', () => {
+  refusedWith(path.join(stageRelease({ metadata: null }).current, 'dist', 'cli.js'), 'release-metadata-missing', 'no RELEASE.json');
+  refusedWith(path.join(stageRelease({ metadata: '{not json' }).current, 'dist', 'cli.js'), 'release-metadata-invalid', 'invalid JSON');
+  refusedWith(path.join(stageRelease({ metadata: '["607128e5fee9"]' }).current, 'dist', 'cli.js'), 'release-metadata-invalid', 'array');
+  for (const commit of ['unknown', 'unreleased', 'UNRELEASED', '607128E5FEE9', 'abc123', 'main', 'v1.0.0', '607128e5fee9 ', 'a'.repeat(41)]) {
+    refusedWith(path.join(stageRelease({ metadata: JSON.stringify({ commit }) }).current, 'dist', 'cli.js'), 'release-commit-invalid', `commit ${JSON.stringify(commit)}`);
+  }
+  refusedWith(path.join(stageRelease({ metadata: JSON.stringify({ commit: 607128 }) }).current, 'dist', 'cli.js'), 'release-commit-invalid', 'numeric commit');
+  refusedWith(path.join(stageRelease({ metadata: JSON.stringify({ version: '1.0.0' }) }).current, 'dist', 'cli.js'), 'release-commit-invalid', 'no commit');
+
+  const linked = stageRelease({ metadata: null });
+  const elsewhere = path.join(linked.base, 'elsewhere.json');
+  fs.writeFileSync(elsewhere, JSON.stringify({ commit: '607128e5fee9' }));
+  fs.symlinkSync(elsewhere, path.join(linked.rel, 'RELEASE.json'));
+  refusedWith(path.join(linked.current, 'dist', 'cli.js'), 'release-metadata-invalid', 'RELEASE.json symlink');
+});
+
+test('an entrypoint that is not <release>/dist/cli.js, or does not exist, refuses', () => {
+  refusedWith('', 'not-an-installed-release', 'empty');
+  refusedWith('/home/jacen/.local/lib/jace-commander/current/bin/jc', 'not-an-installed-release', 'wrong shape');
+  refusedWith(path.join(fs.realpathSync(tmpDir()), 'current', 'dist', 'cli.js'), 'release-root-unresolvable', 'dangling current');
+});
+
+test('acquire refuses to write a lease for an unverified release identity', () => {
+  for (const releaseCommit of ['unreleased', 'unknown', '', 'NOTHEX12']) {
+    const dir = tmpDir();
+    const result = acquireJcExecutorLease(baseOptions(dir, fakeWorld(), { releaseCommit }));
+    assert.deepEqual(result, { ok: false, reason: 'release-unverified' }, releaseCommit);
+    assert.equal(fs.existsSync(path.join(dir, 'executor.lock')), false, `${releaseCommit}: no lease file`);
+  }
+  const dir = tmpDir();
+  assert.deepEqual(acquireJcExecutorLease(baseOptions(dir, fakeWorld(), { releaseRoot: '' })), { ok: false, reason: 'release-unverified' });
+  assert.equal(fs.existsSync(path.join(dir, 'executor.lock')), false);
 });
 
 test('standalone and local presets never require or acquire the managed lease', () => {
@@ -247,97 +334,6 @@ test('concurrent startup from two real processes yields exactly one owner', asyn
   const results = await Promise.all([start(), start(), start(), start()]);
   assert.equal(results.filter((r) => r.ok).length, 1, JSON.stringify(results));
   assert.equal(results.filter((r) => !r.ok).every((r) => r.reason === 'held-by-live-process'), true, JSON.stringify(results));
-});
-
-/** A throwaway installed release: root/releases/<id>/RELEASE.json with root/current -> it. */
-function installedRelease(commit = '607128e5fee9') {
-  const root = tmpDir();
-  const rel = path.join(root, 'releases', '1.0.0-test');
-  fs.mkdirSync(path.join(rel, 'dist'), { recursive: true });
-  fs.writeFileSync(path.join(rel, 'dist', 'cli.js'), '');
-  fs.writeFileSync(path.join(rel, 'RELEASE.json'), JSON.stringify({ version: '1.0.0', commit }));
-  fs.symlinkSync(rel, path.join(root, 'current'));
-  return { root, lockDir: path.join(root, 'lock'), entry: path.join(root, 'current', 'dist', 'cli.js') };
-}
-
-test('managed start refuses an entrypoint that is not an installed release', () => {
-  const dir = tmpDir();
-  const loose = path.join(dir, 'app', 'dist', 'cli.js');
-  fs.mkdirSync(path.dirname(loose), { recursive: true });
-  fs.writeFileSync(loose, '');
-  const lockDir = path.join(dir, 'lock');
-  const result = startManagedJcExecutorLease({
-    env: { DESKTOP_COMMANDER_EXECUTOR_LOCK_DIR: lockDir },
-    entrypoint: loose,
-    pid: process.pid,
-    instanceId: 'loose-1',
-    onLost: () => {},
-  });
-  assert.equal(result.ok, false, JSON.stringify(result));
-  assert.equal(result.reason, 'release-identity-unavailable');
-  assert.equal(fs.existsSync(path.join(lockDir, 'executor.lock')), false);
-});
-
-test('managed start binds the lease to the installed release as the process spells it', () => {
-  const { root, lockDir, entry } = installedRelease();
-  const result = startManagedJcExecutorLease({
-    env: { DESKTOP_COMMANDER_EXECUTOR_LOCK_DIR: lockDir },
-    entrypoint: entry,
-    pid: process.pid,
-    instanceId: 'managed-1',
-    onLost: () => {},
-  });
-  assert.equal(result.ok, true, JSON.stringify(result));
-  const onDisk = readLease(lockDir);
-  assert.equal(onDisk.executorKind, 'jace-commander');
-  // The `current` symlink spelling, matching the holder's /proc cmdline that ACS reads.
-  assert.equal(onDisk.releaseRoot, path.join(root, 'current'));
-  assert.equal(onDisk.releaseCommit, '607128e5fee9');
-  assert.equal(onDisk.pid, process.pid);
-  result.lease.release();
-});
-
-test('a second managed start is refused while the first holder is alive', () => {
-  const { lockDir, entry } = installedRelease();
-  const env = { DESKTOP_COMMANDER_EXECUTOR_LOCK_DIR: lockDir };
-  const first = startManagedJcExecutorLease({ env, entrypoint: entry, pid: process.pid, instanceId: 'first', onLost: () => {} });
-  assert.equal(first.ok, true, JSON.stringify(first));
-  const second = startManagedJcExecutorLease({ env, entrypoint: entry, pid: process.pid, instanceId: 'second', onLost: () => {} });
-  assert.equal(second.ok, false, JSON.stringify(second));
-  assert.equal(second.reason, 'held-by-live-process');
-  first.lease.release();
-});
-
-test('release frees the lease so the next managed start can acquire it', () => {
-  const { lockDir, entry } = installedRelease();
-  const env = { DESKTOP_COMMANDER_EXECUTOR_LOCK_DIR: lockDir };
-  const first = startManagedJcExecutorLease({ env, entrypoint: entry, pid: process.pid, instanceId: 'first', onLost: () => {} });
-  assert.equal(first.ok, true);
-  first.lease.release();
-  assert.equal(fs.existsSync(path.join(lockDir, 'executor.lock')), false);
-  const next = startManagedJcExecutorLease({ env, entrypoint: entry, pid: process.pid, instanceId: 'next', onLost: () => {} });
-  assert.equal(next.ok, true, JSON.stringify(next));
-  next.lease.release();
-});
-
-test('losing the lease to another owner is reported so the holder can stop serving', async () => {
-  const { lockDir, entry } = installedRelease();
-  let lost = null;
-  const held = startManagedJcExecutorLease({
-    env: { DESKTOP_COMMANDER_EXECUTOR_LOCK_DIR: lockDir },
-    entrypoint: entry,
-    pid: process.pid,
-    instanceId: 'holder',
-    renewMs: 20,
-    onLost: (reason) => { lost = reason; },
-  });
-  assert.equal(held.ok, true, JSON.stringify(held));
-  const file = path.join(lockDir, 'executor.lock');
-  fs.writeFileSync(file, JSON.stringify({ ...readLease(lockDir), instanceId: 'usurper' }));
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  assert.notEqual(lost, null, 'onLost must fire when another owner replaces the lease');
-  held.lease.release();
-  assert.equal(readLease(lockDir).instanceId, 'usurper', 'a lost holder must never delete the new owner');
 });
 
 let passed = 0;
