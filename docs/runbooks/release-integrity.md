@@ -28,12 +28,15 @@ and compare the runtime identity with the separately governed registry.
 
 Build from the exact reviewed commit, install its locked dependencies, and place
 ACS staging artifacts beneath `$HOME/.local/lib/acs-gateway/releases/_staging/<unique-label>`
-(or the configured `ACS_RELEASES_DIR`). The local deployment default pins Node at
-`$HOME/.cache/acs-toolchain/node-v24.16.0/bin/node` (`ACS_RELEASE_NODE_DIR` overrides it).
+(or the configured `ACS_RELEASES_DIR`). The deployment builds with
+`$HOME/.cache/acs-toolchain/node-v24.16.0/bin/node` (`ACS_BUILD_NODE_DIR` overrides it), then copies that executable into
+`<ACS_RELEASES_DIR>/_node/v24.16.0/bin/node` as a regular file. The systemd release drop-in uses this immutable copy.
+`ACS_RELEASE_NODE_DIR` may override the destination only when it remains at the exact `_node/<version>/bin` path under
+the selected release root.
 Then create and verify metadata:
 
 ```bash
-npm run release:integrity -- create "$HOME/.local/lib/acs-gateway/releases/_staging/<unique-label>" <full-commit-sha> "$HOME/.cache/acs-toolchain/node-v24.16.0/bin/node" acs
+npm run release:integrity -- create "$HOME/.local/lib/acs-gateway/releases/_staging/<unique-label>" <full-commit-sha> "$HOME/.local/lib/acs-gateway/releases/_node/v24.16.0/bin/node" acs
 npm run release:integrity -- verify "$HOME/.local/lib/acs-gateway/releases/_staging/<unique-label>" --allow-staging
 ```
 

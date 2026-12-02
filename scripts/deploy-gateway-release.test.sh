@@ -98,7 +98,7 @@ setup() {
   mkdir -p "$HOME/.config/systemd/user/acs-gateway.service.d" "$HOME/.config/agent-control-stack" \
            "$HOME/releases/acs" "$SANDBOX/store" "$SANDBOX/stage/scripts"
   : >"$SANDBOX/calls.log"
-  make_stubs "$SANDBOX/shims" "$HOME/releases/_node/v24.18.0/bin"
+  make_stubs "$SANDBOX/shims" "$HOME/releases/_node/v24.16.0/bin"
   sqlite3 "$SANDBOX/store/control.db" "pragma journal_mode=wal; create table schema_migrations(version integer); insert into schema_migrations values (47);" >/dev/null
   printf 'ACS_DB_PATH=%s\nPORT=3000\nACS_GATEWAY_TOKEN=test\n' "$SANDBOX/store/control.db" >"$HOME/.config/agent-control-stack/gateway.env"
   PREV="$HOME/releases/acs/prev-release"; export PREV
@@ -112,11 +112,13 @@ setup() {
 
 run_deploy() {
   [[ "$(PATH="$SANDBOX/shims:$PATH" command -v systemctl)" == "$SANDBOX/shims/systemctl" ]] || { echo "refusing to run: systemctl stub is not first on PATH" >&2; exit 2; }
-  local node_dir="${ACS_RELEASE_NODE_DIR:-$HOME/releases/_node/v24.18.0/bin}"
+  local node_dir="${ACS_RELEASE_NODE_DIR:-$HOME/releases/_node/v24.16.0/bin}"
+  local build_node_dir="${ACS_BUILD_NODE_DIR:-$HOME/releases/_node/v24.16.0/bin}"
   ( cd "$ROOT" && PATH="$SANDBOX/shims:$PATH" ACS_DEPLOY_PREBUILT_STAGE="$SANDBOX/stage" ACS_DEPLOY_TEST_MODE=1 \
       ACS_GATEWAY_UNIT="${ACS_GATEWAY_UNIT:-acs-gateway.service}" ACS_RELEASES_DIR="${ACS_RELEASES_DIR:-$HOME/releases}" \
       ACS_GATEWAY_ENV_FILE="${ACS_GATEWAY_ENV_FILE:-$HOME/.config/agent-control-stack/gateway.env}" ACS_GATEWAY_STABLE_ENV_FILE="${ACS_GATEWAY_STABLE_ENV_FILE-}" \
-      ACS_RELEASE_DROPIN_NAME="${ACS_RELEASE_DROPIN_NAME:-40-immutable-release.conf}" ACS_RELEASE_NODE_DIR="$node_dir" ACS_AGENT_REPO_ROOTS="$HOME" \
+      ACS_RELEASE_DROPIN_NAME="${ACS_RELEASE_DROPIN_NAME:-40-immutable-release.conf}" ACS_RELEASE_NODE_DIR="$node_dir" \
+      ACS_BUILD_NODE_DIR="$build_node_dir" ACS_AGENT_REPO_ROOTS="$HOME" \
       scripts/deploy-gateway-release.sh --ref HEAD --label test "$@" ) >"$SANDBOX/out.log" 2>&1
   echo $? >"$SANDBOX/exit"
 }
@@ -128,11 +130,11 @@ setup_deployment_defaults() {
   unset DBUS_SESSION_BUS_ADDRESS
   mkdir -p "$HOME/.config/systemd/user/acs-recovery.service.d" "$HOME/.config/systemd/user/acs-gateway.service.d" "$HOME/.config/acs/stable-install" \
     "$HOME/.config/acs" "$HOME/.config/agent-control-stack" "$HOME/.local/lib/acs-gateway/releases/_staging" \
-    "$HOME/.cache/acs-toolchain/node-v24.16.0/bin" "$HOME/releases/_node/v24.18.0/bin" \
+    "$HOME/.cache/acs-toolchain/node-v24.16.0/bin" "$HOME/.local/lib/acs-gateway/releases/_node/v24.16.0/bin" \
     "$HOME/releases/acs" "$SANDBOX/store" "$SANDBOX/stage/scripts"
   : >"$SANDBOX/calls.log"
   make_stubs "$SANDBOX/shims" "$HOME/.cache/acs-toolchain/node-v24.16.0/bin"
-  make_stubs "$SANDBOX/shims" "$HOME/releases/_node/v24.18.0/bin"
+  make_stubs "$SANDBOX/shims" "$HOME/.local/lib/acs-gateway/releases/_node/v24.16.0/bin"
   sqlite3 "$SANDBOX/store/control.db" "pragma journal_mode=wal; create table schema_migrations(version integer); insert into schema_migrations values (47);" >/dev/null
   sqlite3 "$SANDBOX/store/base.db" "create table base_fixture(x);" >/dev/null
   printf 'ACS_DB_PATH=%s\nPORT=3000\nACS_GATEWAY_TOKEN=legacy-test\n' "$SANDBOX/store/base.db" >"$HOME/.config/agent-control-stack/gateway.env"
@@ -180,12 +182,19 @@ expect "release drop-in sorts after stable install" bash -c '[[ "99-z-immutable-
 expect "release drop-in clears legacy ExecStartPre" grep -Fxq "ExecStartPre=" "$RELEASE_DROPIN"
 expect "release drop-in clears legacy ExecStart" grep -Fxq "ExecStart=" "$RELEASE_DROPIN"
 expect "release drop-in selects the candidate WorkingDirectory" grep -Fxq "WorkingDirectory=$FINAL" "$RELEASE_DROPIN"
-expect "release drop-in selects the candidate ExecStart" grep -Fq "ExecStart=$HOME/.cache/acs-toolchain/node-v24.16.0/bin/node $FINAL/apps/gateway/dist/cli.js" "$RELEASE_DROPIN"
+expect "release drop-in selects the candidate ExecStart" grep -Fq "ExecStart=$HOME/.local/lib/acs-gateway/releases/_node/v24.16.0/bin/node $FINAL/apps/gateway/dist/cli.js" "$RELEASE_DROPIN"
 expect "stable install drop-in is preserved" grep -Fq "ACTIVE-STABLE-INSTALL" "$STABLE_DROPIN"
 expect "release is published into the active gateway releases directory" test -d "$FINAL"
 expect "effective stable env file supplied the database path" bash -c 'ls "$SANDBOX"/store/control.db.pre-"$SHORT"-* >/dev/null'
 expect "earlier base env database was not backed up" bash -c '! ls "$SANDBOX"/store/base.db.pre-* >/dev/null 2>&1'
-expect "default pinned Node is the installed v24.16 toolchain" grep -Fq "$HOME/.cache/acs-toolchain/node-v24.16.0/bin/node" "$RELEASE_DROPIN"
+expect "release includes its own pinned v24.16 Node executable" test -x "$HOME/.local/lib/acs-gateway/releases/_node/v24.16.0/bin/node"
+rm -rf "$TMP_ROOT/defaults"
+setup_deployment_defaults
+printf '\n# tampered build artifact\n' >>"$HOME/.local/lib/acs-gateway/releases/_node/v24.16.0/bin/node"
+ACS_DEPLOY_WAIT_SEC=40 run_deploy_default
+expect "mismatched release Node bytes are rejected" test "$(exit_code)" -eq 1
+expect "mismatch is reported before service actions" grep -q "bytes differ from the build Node" "$SANDBOX/out.log"
+expect "mismatched Node did not reach service manager" bash -c '! grep -q "systemctl" "$SANDBOX/calls.log"'
 
 # --- A: slow startup must be waited out, not rolled back ----------------------------------------------------
 echo "A: slow startup is waited out"
@@ -210,11 +219,11 @@ expect "says the switch must be 0 or 1" grep -q "ACS_DEPLOY_DISPATCH_ENABLED mus
 expect "no service action" bash -c '! grep -q "systemctl" "$SANDBOX/calls.log"'
 setup A4
 custom_node="$HOME/custom-toolchain/bin"; mkdir -p "$custom_node"
-ln -s "$HOME/releases/_node/v24.18.0/bin/node" "$custom_node/node"
-ACS_RELEASE_NODE_DIR="$custom_node" ACS_DEPLOY_WAIT_SEC=40 run_deploy
-expect "custom pinned Node path deploys" test "$(exit_code)" -eq 0
-expect "release verification uses configured Node" grep -Fq "ExecStartPre=$custom_node/node " "$DROPINS/40-immutable-release.conf"
-expect "gateway execution uses configured Node" grep -Fq "ExecStart=$custom_node/node " "$DROPINS/40-immutable-release.conf"
+ln -s "$HOME/releases/_node/v24.16.0/bin/node" "$custom_node/node"
+ACS_BUILD_NODE_DIR="$custom_node" ACS_DEPLOY_WAIT_SEC=40 run_deploy
+expect "custom build Node path deploys" test "$(exit_code)" -eq 0
+expect "release verification uses its pinned in-release Node" grep -Fq "ExecStartPre=$HOME/releases/_node/v24.16.0/bin/node " "$DROPINS/40-immutable-release.conf"
+expect "gateway execution uses its pinned in-release Node" grep -Fq "ExecStart=$HOME/releases/_node/v24.16.0/bin/node " "$DROPINS/40-immutable-release.conf"
 setup A5
 printf '[Service]\n# OLD-STABLE-RELEASE\nWorkingDirectory=%s\n' "$PREV" >"$DROPINS/99-stable-install.conf"
 ACS_RELEASE_DROPIN_NAME=99-z-herdr-release.conf ACS_DEPLOY_WAIT_SEC=40 run_deploy
@@ -273,7 +282,7 @@ expect "no new backup taken" bash -c '! ls "$SANDBOX"/store/control.db.pre-* >/d
 expect "explains why it did not roll back" grep -q "NOT rolling back" "$SANDBOX/out.log"
 expect "resume refuses a release that was never published" bash -c '
   rm -rf "$FINAL"; ( cd "$ROOT" && PATH="$SANDBOX/shims:$PATH" ACS_GATEWAY_UNIT=acs-gateway.service ACS_RELEASES_DIR="$HOME/releases" \
-    ACS_GATEWAY_ENV_FILE="$HOME/.config/agent-control-stack/gateway.env" ACS_GATEWAY_STABLE_ENV_FILE="" ACS_RELEASE_DROPIN_NAME=40-immutable-release.conf ACS_RELEASE_NODE_DIR="$HOME/releases/_node/v24.18.0/bin" \
+    ACS_GATEWAY_ENV_FILE="$HOME/.config/agent-control-stack/gateway.env" ACS_GATEWAY_STABLE_ENV_FILE="" ACS_RELEASE_DROPIN_NAME=40-immutable-release.conf ACS_RELEASE_NODE_DIR="$HOME/releases/_node/v24.16.0/bin" \
     scripts/deploy-gateway-release.sh --ref HEAD --label test --resume ) >/dev/null 2>&1; [ $? -ne 0 ]'
 
 # --- B2: a failed DB restore must fail closed: previous drop-ins back, unit LEFT STOPPED ------------------

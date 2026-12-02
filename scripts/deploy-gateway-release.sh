@@ -66,7 +66,7 @@ REPO="$(git rev-parse --show-toplevel)"
 # Defaults follow the active stable-install user service. The release directory
 # retains the `acs/` component parent required by release-integrity.
 RELEASES="${ACS_RELEASES_DIR:-$HOME/.local/lib/acs-gateway/releases}"
-NODE_BIN_DIR="${ACS_RELEASE_NODE_DIR:-$HOME/.cache/acs-toolchain/node-v24.16.0/bin}"
+BUILD_NODE_BIN_DIR="${ACS_BUILD_NODE_DIR:-$HOME/.cache/acs-toolchain/node-v24.16.0/bin}"
 UNIT="${ACS_GATEWAY_UNIT:-acs-recovery.service}"
 UNIT_DIR="$HOME/.config/systemd/user"
 DROPIN_DIR="$UNIT_DIR/$UNIT.d"
@@ -122,14 +122,34 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[[ -x "$NODE_BIN_DIR/node" ]] || { echo "pinned node not found: $NODE_BIN_DIR/node" >&2; exit 1; }
+[[ -x "$BUILD_NODE_BIN_DIR/node" ]] || { echo "build Node not found: $BUILD_NODE_BIN_DIR/node" >&2; exit 1; }
+BUILD_NODE_VERSION="$("$BUILD_NODE_BIN_DIR/node" --version)"
+[[ "$BUILD_NODE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid build Node version: $BUILD_NODE_VERSION" >&2; exit 1; }
+EXPECTED_RELEASE_NODE_DIR="$RELEASES/_node/$BUILD_NODE_VERSION/bin"
+NODE_BIN_DIR="${ACS_RELEASE_NODE_DIR:-$EXPECTED_RELEASE_NODE_DIR}"
+[[ "$NODE_BIN_DIR" == "$EXPECTED_RELEASE_NODE_DIR" ]] || {
+  echo "release Node must be stored at $EXPECTED_RELEASE_NODE_DIR (got $NODE_BIN_DIR)" >&2
+  exit 2
+}
+mkdir -p "$NODE_BIN_DIR"
+if [[ ! -e "$NODE_BIN_DIR/node" ]]; then
+  # Release integrity requires a regular executable inside the release root,
+  # not a symlink to the mutable build toolchain.
+  install -m 755 "$BUILD_NODE_BIN_DIR/node" "$NODE_BIN_DIR/node"
+fi
+[[ -x "$NODE_BIN_DIR/node" ]] || { echo "pinned release Node not found: $NODE_BIN_DIR/node" >&2; exit 1; }
+[[ ! -L "$NODE_BIN_DIR/node" ]] || { echo "pinned release Node must be a regular file: $NODE_BIN_DIR/node" >&2; exit 1; }
+cmp -s "$BUILD_NODE_BIN_DIR/node" "$NODE_BIN_DIR/node" || {
+  echo "pinned release Node bytes differ from the build Node: $NODE_BIN_DIR/node" >&2
+  exit 1
+}
 if [[ "$RESUME" -eq 1 ]]; then
   [[ -d "$FINAL" ]] || { echo "--resume: no published release at $FINAL" >&2; exit 1; }
 else
   [[ ! -e "$FINAL" ]] || { echo "release already exists: $FINAL (pick another --label, or use --resume)" >&2; exit 1; }
 fi
 [[ -f "$ENV_FILE" ]] || { echo "gateway env file not found: $ENV_FILE" >&2; exit 1; }
-export PATH="$NODE_BIN_DIR:$PATH"
+export PATH="$BUILD_NODE_BIN_DIR:$NODE_BIN_DIR:$PATH"
 
 set -a
 # shellcheck disable=SC1090
