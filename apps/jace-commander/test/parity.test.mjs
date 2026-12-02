@@ -34,6 +34,8 @@ async function connect(mode) {
     helperAvailable: async () => false,
     invokeHelper: async (request) => { helperCalls.push(request); return { ok: true }; },
     fetchImpl: authorityFetch(issuer),
+    // The parity test covers capability authorization, not host Herdr installation.
+    herdrHandlers: { status: async () => ({ ok: true, reachable: true, version: 'test-hc', terminalCount: 0 }) },
   });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
