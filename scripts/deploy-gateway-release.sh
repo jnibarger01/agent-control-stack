@@ -193,21 +193,35 @@ log "seal"
 log "smoke test on 127.0.0.1:$SMOKE_PORT against a copy of the live database"
 SMOKE_DIR="$(mktemp -d)"
 sqlite3 "$LIVE_DB" ".backup '$SMOKE_DIR/control.db'"
+SMOKE_REPO="$SMOKE_DIR/project"
+mkdir -p "$SMOKE_DIR/home" "$SMOKE_DIR/tmp" "$SMOKE_DIR/run" "$SMOKE_REPO"
+chmod 700 "$SMOKE_DIR/home" "$SMOKE_DIR/tmp" "$SMOKE_DIR/run"
+git -C "$SMOKE_REPO" init --quiet
 
 # Use a throwaway, least-privilege credential for the copied-DB smoke gateway; never reuse or print a production token.
 SMOKE_TOKEN="$("$NODE_BIN_DIR/node" --input-type=module -e 'import { randomBytes } from "node:crypto"; process.stdout.write(randomBytes(32).toString("hex"));')"
 SMOKE_CREDENTIALS_JSON="$(printf '[{"id":"acs-release-smoke","token":"%s","actor":"user","actorId":"acs-release-smoke","roles":["operator"],"scopes":["acs:read","acs:write","acs:approve"]}]' "$SMOKE_TOKEN")"
 (
   cd "$STAGE"
-  # No Desktop Commander or tunnel wiring: the smoke gateway must not contend with the live runtime.
-  for name in $(compgen -e | grep -E '^ACS_(DESKTOP_COMMANDER|JACE_COMMANDER)_'); do unset "$name"; done
-  export HOME="$SMOKE_DIR/home" && mkdir -p "$HOME"
-  export ACS_DB_PATH="$SMOKE_DIR/control.db" HOST=127.0.0.1 PORT="$SMOKE_PORT"
-  export ACS_GATEWAY_TOKEN="$SMOKE_TOKEN" ACS_GATEWAY_CREDENTIALS_JSON="$SMOKE_CREDENTIALS_JSON"
-  unset ACS_EXECUTION_BACKEND
-  export ACS_AGENT_DISPATCH_ENABLED=1 ACS_AGENT_REPO_ROOTS="$DISPATCH_ROOTS" ACS_ACTOR_DISCOVERY_INTERVAL_MS=2000
-  export PATH="$AGENT_PATH"
-  exec "$NODE_BIN_DIR/node" apps/gateway/dist/cli.js
+  # The candidate must not inherit operator credentials or service wiring.
+  # Give this copy-only process a private HOME/TMPDIR and a dedicated checkout;
+  # its only ACS credential exists for the isolated preview smoke request.
+  exec env -i \
+    HOME="$SMOKE_DIR/home" \
+    LANG=C.UTF-8 \
+    NODE_ENV=production \
+    PATH="$AGENT_PATH" \
+    TMPDIR="$SMOKE_DIR/tmp" \
+    XDG_RUNTIME_DIR="$SMOKE_DIR/run" \
+    ACS_DB_PATH="$SMOKE_DIR/control.db" \
+    HOST=127.0.0.1 \
+    PORT="$SMOKE_PORT" \
+    ACS_GATEWAY_TOKEN="$SMOKE_TOKEN" \
+    ACS_GATEWAY_CREDENTIALS_JSON="$SMOKE_CREDENTIALS_JSON" \
+    ACS_AGENT_DISPATCH_ENABLED=1 \
+    ACS_AGENT_REPO_ROOTS="$SMOKE_REPO" \
+    ACS_ACTOR_DISCOVERY_INTERVAL_MS=2000 \
+    "$NODE_BIN_DIR/node" apps/gateway/dist/cli.js
 ) >"$SMOKE_DIR/gateway.log" 2>&1 &
 SMOKE_PID=$!
 
@@ -227,8 +241,7 @@ done
 [[ "$online" -gt 0 ]] || { echo "smoke FAILED: no agent became AVAILABLE (heartbeat loop or PATH)" >&2; tail -30 "$SMOKE_DIR/gateway.log" >&2; exit 1; }
 echo "smoke: $online agent(s) AVAILABLE"
 
-repo_probe="$(find "$DISPATCH_ROOTS" -maxdepth 2 -name .git -prune -print -quit 2>/dev/null | xargs -r dirname)"
-[[ -n "$repo_probe" ]] || { echo "smoke FAILED: no git repository under $DISPATCH_ROOTS" >&2; exit 1; }
+repo_probe="$SMOKE_REPO"
 code="$(curl -sS -m 20 -o "$SMOKE_DIR/preview.json" -w '%{http_code}' "${auth[@]}" -H 'content-type: application/json' \
   -d "{\"agentId\":\"codex\",\"repo\":\"$repo_probe\",\"mode\":\"read-only\",\"prompt\":\"smoke preview\"}" "$base/api/agent-runs/preview")"
 [[ "$code" == "200" ]] || { echo "smoke FAILED: dispatch preview returned HTTP $code: $(head -c 300 "$SMOKE_DIR/preview.json")" >&2; exit 1; }
