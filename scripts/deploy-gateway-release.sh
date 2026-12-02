@@ -114,15 +114,32 @@ SMOKE_DIR=""
 SMOKE_PID=""
 
 log() { printf '\n==> %s\n' "$*"; }
+stop_smoke() {
+  [[ -n "$SMOKE_PID" ]] || return 0
+  local pid="$SMOKE_PID" remaining=""
+  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  for _ in $(seq 1 30); do
+    remaining="$(ps -eo pgid= | awk -v group="$pid" '$1 == group { found=1 } END { if (found) print "running" }')"
+    [[ -z "$remaining" ]] && { SMOKE_PID=""; return 0; }
+    sleep 0.1
+  done
+  kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  remaining="$(ps -eo pgid= | awk -v group="$pid" '$1 == group { found=1 } END { if (found) print "running" }')"
+  [[ -z "$remaining" ]] || { echo "smoke process group $pid did not stop" >&2; return 1; }
+  SMOKE_PID=""
+}
 cleanup() {
   # Must return 0: this is the EXIT trap, and a false last test would turn a successful run into exit 1.
-  if [[ -n "$SMOKE_PID" ]]; then kill "$SMOKE_PID" 2>/dev/null || true; fi
+  if [[ -n "$SMOKE_PID" ]]; then stop_smoke || true; fi
   if [[ -n "$SMOKE_DIR" ]]; then rm -rf "$SMOKE_DIR"; fi
   return 0
 }
 trap cleanup EXIT
 
 [[ -x "$BUILD_NODE_BIN_DIR/node" ]] || { echo "build Node not found: $BUILD_NODE_BIN_DIR/node" >&2; exit 1; }
+command -v setsid >/dev/null || { echo "setsid is required to isolate and clean up the release smoke process group" >&2; exit 1; }
 BUILD_NODE_VERSION="$("$BUILD_NODE_BIN_DIR/node" --version)"
 [[ "$BUILD_NODE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid build Node version: $BUILD_NODE_VERSION" >&2; exit 1; }
 EXPECTED_RELEASE_NODE_DIR="$RELEASES/_node/$BUILD_NODE_VERSION/bin"
@@ -200,13 +217,13 @@ git -C "$SMOKE_REPO" init --quiet
 
 # Use a throwaway, least-privilege credential for the copied-DB smoke gateway; never reuse or print a production token.
 SMOKE_TOKEN="$("$NODE_BIN_DIR/node" --input-type=module -e 'import { randomBytes } from "node:crypto"; process.stdout.write(randomBytes(32).toString("hex"));')"
-SMOKE_CREDENTIALS_JSON="$(printf '[{"id":"acs-release-smoke","token":"%s","actor":"user","actorId":"acs-release-smoke","roles":["operator"],"scopes":["acs:read","acs:write","acs:approve"]}]' "$SMOKE_TOKEN")"
+SMOKE_CREDENTIALS_JSON="$(printf '[{"id":"acs-release-smoke","token":"%s","actor":"user","actorId":"acs-release-smoke","roles":["operator"],"scopes":["acs:read","acs:approve"]}]' "$SMOKE_TOKEN")"
 (
   cd "$STAGE"
   # The candidate must not inherit operator credentials or service wiring.
   # Give this copy-only process a private HOME/TMPDIR and a dedicated checkout;
   # its only ACS credential exists for the isolated preview smoke request.
-  exec env -i \
+  exec setsid env -i \
     HOME="$SMOKE_DIR/home" \
     LANG=C.UTF-8 \
     NODE_ENV=production \
@@ -224,6 +241,8 @@ SMOKE_CREDENTIALS_JSON="$(printf '[{"id":"acs-release-smoke","token":"%s","actor
     "$NODE_BIN_DIR/node" apps/gateway/dist/cli.js
 ) >"$SMOKE_DIR/gateway.log" 2>&1 &
 SMOKE_PID=$!
+SMOKE_PGID="$(ps -o pgid= -p "$SMOKE_PID" | tr -d '[:space:]')"
+[[ "$SMOKE_PGID" == "$SMOKE_PID" ]] || { echo "smoke process group setup failed (pid=$SMOKE_PID pgid=$SMOKE_PGID)" >&2; exit 1; }
 
 base="http://127.0.0.1:$SMOKE_PORT"
 for _ in $(seq 1 60); do curl -fsS -m 2 "$base/livez" >/dev/null 2>&1 && break; sleep 1; done
@@ -246,7 +265,7 @@ code="$(curl -sS -m 20 -o "$SMOKE_DIR/preview.json" -w '%{http_code}' "${auth[@]
   -d "{\"agentId\":\"codex\",\"repo\":\"$repo_probe\",\"mode\":\"read-only\",\"prompt\":\"smoke preview\"}" "$base/api/agent-runs/preview")"
 [[ "$code" == "200" ]] || { echo "smoke FAILED: dispatch preview returned HTTP $code: $(head -c 300 "$SMOKE_DIR/preview.json")" >&2; exit 1; }
 echo "smoke: dispatch preview OK for $repo_probe"
-kill "$SMOKE_PID" 2>/dev/null || true; SMOKE_PID=""
+stop_smoke || { echo "smoke process descendants did not exit cleanly" >&2; exit 1; }
 
 if [[ "$ACTIVATE" -eq 0 ]]; then
   log "smoke passed; --no-activate: release left in $STAGE"
