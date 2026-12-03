@@ -7,6 +7,7 @@
  *
  * Generated (byte-for-byte):
  *   apps/jace-commander/src/manifest.generated.ts
+ *   vendor/desktop-commander/src/jace-commander/manifest.generated.ts
  *   apps/jace-commander/src/herdr-arguments.generated.ts
  *   vendor/desktop-commander/src/jace-commander/herdr-arguments.generated.ts
  *
@@ -24,6 +25,10 @@ import { fileURLToPath } from "node:url";
 import { jcPortableManifest } from "../packages/jc-tool-manifest/src/index.js";
 
 export const JC_GENERATED_MANIFEST_PATH = "apps/jace-commander/src/manifest.generated.ts";
+export const JC_GENERATED_MANIFEST_PATHS = Object.freeze([
+  JC_GENERATED_MANIFEST_PATH,
+  "vendor/desktop-commander/src/jace-commander/manifest.generated.ts"
+]);
 export const JC_HERDR_ARGUMENTS_SOURCE_PATH = "packages/jc-tool-manifest/src/herdr-arguments.ts";
 export const JC_GENERATED_HERDR_ARGUMENTS_PATHS = Object.freeze([
   "apps/jace-commander/src/herdr-arguments.generated.ts",
@@ -77,7 +82,7 @@ if (isMain) {
   const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const herdrSource = await readFile(resolve(repositoryRoot, JC_HERDR_ARGUMENTS_SOURCE_PATH), "utf8");
   const outputs: Array<[string, string]> = [
-    [JC_GENERATED_MANIFEST_PATH, renderJcGeneratedManifest()],
+    ...JC_GENERATED_MANIFEST_PATHS.map((path): [string, string] => [path, renderJcGeneratedManifest()]),
     ...JC_GENERATED_HERDR_ARGUMENTS_PATHS.map((path): [string, string] => [
       path,
       renderJcGeneratedHerdrArguments(herdrSource)

@@ -49,7 +49,7 @@ import {
 import { applyControlPlaneMigrations } from "@agent-control-stack/shared";
 import {
   JC_GENERATED_HERDR_ARGUMENTS_PATHS,
-  JC_GENERATED_MANIFEST_PATH,
+  JC_GENERATED_MANIFEST_PATHS,
   JC_HERDR_ARGUMENTS_SOURCE_PATH,
   renderJcGeneratedHerdrArguments,
   renderJcGeneratedManifest
@@ -101,6 +101,7 @@ function mint(
     workItemId: "wi-drift-1",
     attemptId: "att-drift-1",
     leaseId: "lease-drift-1",
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     workerId: "worker-drift-1",
     planHash: randomBytes(32).toString("hex"),
     inputHash: randomBytes(32).toString("hex"),
@@ -145,9 +146,15 @@ describe("jc-tool-manifest drift gate", () => {
   });
 
   it("the edge's tool->provider map is identical to Jace Commander's provider registry (ADR 0026)", () => {
-    const registry = Object.fromEntries(JC_PROVIDERS.flatMap((provider) => provider.tools.map((tool) => [tool, provider.id])));
+    const registry = Object.fromEntries(
+      JC_PROVIDERS.flatMap((provider) => provider.tools.map((tool) => [tool, provider.id]))
+    );
     expect(EDGE_TOOL_PROVIDERS).toEqual(registry);
-    expect(Object.keys(EDGE_TOOL_PROVIDERS).sort()).toEqual(jcToolContracts().map((tool: { name: string }) => tool.name).sort());
+    expect(Object.keys(EDGE_TOOL_PROVIDERS).sort()).toEqual(
+      jcToolContracts()
+        .map((tool: { name: string }) => tool.name)
+        .sort()
+    );
     for (const name of Object.keys(EDGE_TOOL_PROVIDERS)) expect(jcProviderOf(name)).toBe(EDGE_TOOL_PROVIDERS[name]);
   });
 
@@ -176,9 +183,11 @@ describe("jc-tool-manifest drift gate", () => {
     expect(new Set(Object.keys(jcContract.JC_TOOL_POLICIES))).toEqual(manifestNames);
   });
 
-  it("Jace Commander's generated manifest is byte-identical to the generator output (npm run jc-contracts:generate)", () => {
-    const onDisk = readFileSync(new URL(`../../${JC_GENERATED_MANIFEST_PATH}`, import.meta.url), "utf8");
-    expect(onDisk).toBe(renderJcGeneratedManifest());
+  it("both generated manifests are byte-identical to the generator output (npm run jc-contracts:generate)", () => {
+    for (const path of JC_GENERATED_MANIFEST_PATHS) {
+      const onDisk = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+      expect(onDisk, path).toBe(renderJcGeneratedManifest());
+    }
     expect(JC_MANIFEST).toEqual(jcPortableManifest());
   });
 
@@ -379,12 +388,19 @@ describe("jc-tool-manifest drift gate", () => {
         const args = { terminal: "t1" };
         const capability = mint(privateKey, "herdr_read", args);
         expect(() => verifier(publicKey).verify("herdr_read", args, undefined)).toThrow(/JC_CAPABILITY_MISSING/);
-        expect(() => verifier(publicKey).verify("herdr_read", args, { ...capability, signature: randomBytes(64).toString("base64url") })).toThrow(
-          /JC_CAPABILITY_SIGNATURE_INVALID/
-        );
-        const expired = mint(privateKey, "herdr_read", args, { expiresAt: new Date(Date.now() - 60_000).toISOString() });
+        expect(() =>
+          verifier(publicKey).verify("herdr_read", args, {
+            ...capability,
+            signature: randomBytes(64).toString("base64url")
+          })
+        ).toThrow(/JC_CAPABILITY_SIGNATURE_INVALID/);
+        const expired = mint(privateKey, "herdr_read", args, {
+          expiresAt: new Date(Date.now() - 60_000).toISOString()
+        });
         expect(() => verifier(publicKey).verify("herdr_read", args, expired)).toThrow(/JC_CAPABILITY_TIME_INVALID/);
-        expect(() => verifier(publicKey).verify("herdr_terminals", {}, capability)).toThrow(/JC_CAPABILITY_TOOL_MISMATCH/);
+        expect(() => verifier(publicKey).verify("herdr_terminals", {}, capability)).toThrow(
+          /JC_CAPABILITY_TOOL_MISMATCH/
+        );
         expect(() => verifier(publicKey).verify("herdr_read", { terminal: "t2" }, capability)).toThrow(
           /JC_CAPABILITY_ARGUMENTS_MISMATCH/
         );
@@ -399,15 +415,17 @@ describe("jc-tool-manifest drift gate", () => {
         const capability = mint(privateKey, "herdr_prompt", promptArgs);
         const v = verifier(publicKey);
         v.verify("herdr_prompt", promptArgs, capability);
-        expect(() => v.verify("herdr_orchestrate", { task: "continue" }, capability)).toThrow(/JC_CAPABILITY_TOOL_MISMATCH/);
+        expect(() => v.verify("herdr_orchestrate", { task: "continue" }, capability)).toThrow(
+          /JC_CAPABILITY_TOOL_MISMATCH/
+        );
         expect(() => v.verify("herdr_prompt", { ...promptArgs, wait: true }, capability)).toThrow(
           /JC_CAPABILITY_ARGUMENTS_MISMATCH/
         );
         const orchestrateArgs = { task: "review the diff", agent: "pi" as const, model: "openai/gpt-5" };
         const orchestrateCapability = mint(privateKey, "herdr_orchestrate", orchestrateArgs);
-        expect(() => mint(privateKey, "herdr_orchestrate", { ...orchestrateArgs, parent: "t1", noParent: true })).toThrow(
-          /parent and noParent are mutually exclusive/
-        );
+        expect(() =>
+          mint(privateKey, "herdr_orchestrate", { ...orchestrateArgs, parent: "t1", noParent: true })
+        ).toThrow(/parent and noParent are mutually exclusive/);
         v.verify("herdr_orchestrate", orchestrateArgs, orchestrateCapability);
         expect(() => mint(privateKey, "herdr_orchestrate", { ...orchestrateArgs, model: "bad model" })).toThrow(
           /herdr_orchestrate: model/
@@ -423,7 +441,12 @@ describe("jc-tool-manifest drift gate", () => {
         expect(verified.toolName).toBe("herdr_read");
         expect(verified.invocationHash).toBe(capability.payload.invocationHash);
         expect(delivered).toEqual({ terminal: "t1" });
-        for (const [value, ok] of [[0, true], [2000, true], [2001, false], [-1, false]] as const) {
+        for (const [value, ok] of [
+          [0, true],
+          [2000, true],
+          [2001, false],
+          [-1, false]
+        ] as const) {
           const invalidArgs = { terminal: "t1", lines: value };
           if (ok) {
             expect(() => mint(privateKey, "herdr_read", invalidArgs)).not.toThrow();

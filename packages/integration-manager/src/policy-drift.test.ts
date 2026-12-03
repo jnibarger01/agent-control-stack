@@ -78,10 +78,7 @@ describe("the default gate policy matches the classifier it mirrors", () => {
   });
 
   it("verifies every protection it relies on before trusting a classification", () => {
-    for (const ctx of ["check", "test"]) {
-      expect(workflow, ctx).toContain(`for ctx in check test; do`);
-      expect(workflow, ctx).toContain("integration_id != null");
-    }
+    expect(workflow).toContain('.context=="check" and .integration_id==15368');
     expect(workflow).toContain("ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS");
   });
 });

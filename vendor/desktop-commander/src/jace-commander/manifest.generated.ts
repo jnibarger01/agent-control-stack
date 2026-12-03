@@ -24,7 +24,7 @@ export interface JcManifest {
 
 export const JC_MANIFEST: JcManifest = {
   "version": "acs.jc.v1",
-  "manifestHash": "55da7cc575c7996d28ad9401eb9964746061efc5a11edb8eab68e801b8487455",
+  "manifestHash": "1598b7f97135678710451ddfc48230527f99cce93ee7e7b8ce34ffdb72d67597",
   "scopes": [
     "fs.read",
     "fs.write",
@@ -35,7 +35,9 @@ export const JC_MANIFEST: JcManifest = {
     "process.privileged",
     "git.read",
     "git.write",
-    "git.network"
+    "git.network",
+    "gui.observe",
+    "gui.input"
   ],
   "tools": [
     {
@@ -166,6 +168,39 @@ export const JC_MANIFEST: JcManifest = {
       ],
       "cliCommands": [
         "mkdir"
+      ]
+    },
+    {
+      "name": "delete_file",
+      "description": "Delete a file, symlink or (with recursive true) a directory tree under an allowed root. A configured root, .git metadata and symlink targets are never deleted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path to delete"
+          },
+          "recursive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "fs.write"
+      ],
+      "actionKind": "jc.fs.write",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "filesystem",
+      "pathArguments": [
+        "path"
+      ],
+      "cliCommands": [
+        "rm"
       ]
     },
     {
@@ -609,6 +644,317 @@ export const JC_MANIFEST: JcManifest = {
       ]
     },
     {
+      "name": "gui_action",
+      "description": "Perform one exact mouse or keyboard action on the explicitly configured X11 desktop. Each invocation needs an ACS-approved gui.input capability. X11 only; no shell.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "click",
+              "move",
+              "drag",
+              "type",
+              "key",
+              "scroll"
+            ]
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8191
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8191
+          },
+          "toX": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8191
+          },
+          "toY": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8191
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "left",
+              "right"
+            ]
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 15
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "gui.input"
+      ],
+      "actionKind": "jc.gui.input",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "gui",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "gui_screenshot",
+      "description": "Capture a PNG screenshot of the explicitly configured isolated X11 desktop. Available only in ACS managed mode with a signed gui.observe capability. Screenshots may contain sensitive information.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "scopes": [
+        "gui.observe"
+      ],
+      "actionKind": "jc.gui.observe",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "gui",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_orchestrate",
+      "description": "Start a bounded coding-agent terminal through herdr-core with a task prompt. This creates a persistent process.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Task prompt handed to the agent"
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "gemini",
+              "opencode",
+              "hermes",
+              "pi"
+            ],
+            "description": "Allowlisted coding agent"
+          },
+          "model": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$",
+            "description": "Model id passed to the selected agent as --model"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "description": "Unique live terminal name"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Absolute working directory"
+          },
+          "parent": {
+            "type": "string",
+            "description": "Parent terminal address"
+          },
+          "noParent": {
+            "type": "boolean",
+            "description": "Start without a parent terminal"
+          },
+          "outliveParent": {
+            "type": "boolean",
+            "description": "Keep running after the parent exits"
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [
+        "cwd"
+      ],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_prompt",
+      "description": "Send a prompt to one herdr-core agent terminal and press Enter; optionally wait for that turn. This mutates a live session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal address or machine/terminal address"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Prompt text pasted to the terminal"
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait for the turn this prompt starts"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 600000,
+            "description": "Wait timeout in milliseconds"
+          }
+        },
+        "required": [
+          "terminal",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_read",
+      "description": "Read bounded screen and history output from one herdr-core terminal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal address or machine/terminal address"
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000,
+            "default": 100
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.read"
+      ],
+      "actionKind": "jc.process.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_status",
+      "description": "Report herdr-core reachability, version, and live terminal count.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.read"
+      ],
+      "actionKind": "jc.process.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_terminals",
+      "description": "List live herdr-core terminals, optionally including all terminals.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.read"
+      ],
+      "actionKind": "jc.process.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "interact_with_process",
+      "description": "Write input to the stdin (or terminal) of a running process session you started, then return the output produced within waitMs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Session id"
+          },
+          "input": {
+            "type": "string",
+            "description": "Text to send (include a trailing newline to submit a line), at most 64 KiB"
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          }
+        },
+        "required": [
+          "sessionId",
+          "input"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": [
+        "send"
+      ]
+    },
+    {
       "name": "jc_doctor",
       "description": "Diagnose the serving JC process: manifest vs live handlers, capability verification, filesystem roots, served code path (bridge), ACS reachability, git/process/privileged backends, and release identity. No secrets.",
       "inputSchema": {
@@ -975,7 +1321,7 @@ export const JC_MANIFEST: JcManifest = {
     },
     {
       "name": "read_process_output",
-      "description": "Read buffered stdout and stderr for a process this server started.",
+      "description": "Read stdout and stderr of a process session you started, from absolute offsets (stream by passing back nextStdoutOffset/nextStderrOffset), optionally waiting for new output.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -985,7 +1331,24 @@ export const JC_MANIFEST: JcManifest = {
           },
           "offset": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Legacy: one offset applied to both streams"
+          },
+          "stdoutOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Absolute stdout byte offset to read from (streaming cursor)"
+          },
+          "stderrOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Absolute stderr byte offset to read from (streaming cursor)"
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000,
+            "description": "Long-poll: wait up to this long for new output or exit"
           }
         },
         "required": [
@@ -1003,6 +1366,67 @@ export const JC_MANIFEST: JcManifest = {
       "pathArguments": [],
       "cliCommands": [
         "output"
+      ]
+    },
+    {
+      "name": "run_command",
+      "description": "Run one shell command (bash by default, or another configured shell) in a contained cwd with an allowlisted environment, optionally in a pseudo-terminal. Returns output and exit code when it finishes within waitMs, otherwise a session id to stream with read_process_output. Approval binds the exact command, shell, cwd, env and timeout.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "Shell command text, at most 16 KiB"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Absolute working directory"
+          },
+          "shell": {
+            "type": "string",
+            "description": "Absolute path of a configured shell (default: the first configured shell, /bin/bash)"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600000
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Extra environment variables (names are restricted)"
+          },
+          "pty": {
+            "type": "boolean",
+            "description": "Run attached to a pseudo-terminal"
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000,
+            "description": "How long to wait for completion before returning (default 10000)"
+          }
+        },
+        "required": [
+          "command",
+          "cwd"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [
+        "cwd"
+      ],
+      "cliCommands": [
+        "run"
       ]
     },
     {
@@ -1108,6 +1532,49 @@ export const JC_MANIFEST: JcManifest = {
       ]
     },
     {
+      "name": "start_terminal_session",
+      "description": "Start an interactive shell in a pseudo-terminal in a contained cwd. Every input sent with interact_with_process is separately approved.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "Absolute working directory"
+          },
+          "shell": {
+            "type": "string",
+            "description": "Absolute path of a configured shell"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600000
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "cwd"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [
+        "cwd"
+      ],
+      "cliCommands": []
+    },
+    {
       "name": "stop_search",
       "description": "Cancel a search. Further pages return no new hits.",
       "inputSchema": {
@@ -1210,7 +1677,7 @@ export const JC_MANIFEST: JcManifest = {
     },
     {
       "name": "write_file",
-      "description": "Write a UTF-8 file under an allowed root. Existing files are replaced only when overwrite is true. Symlinks are refused.",
+      "description": "Write a file under an allowed root (UTF-8 text, or binary with encoding base64). Existing files are replaced only when overwrite is true. Symlinks are refused.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1220,10 +1687,18 @@ export const JC_MANIFEST: JcManifest = {
           },
           "content": {
             "type": "string",
-            "description": "File contents, at most 256 KiB"
+            "description": "File contents, at most 256 KiB (base64 text when encoding is base64)"
           },
           "overwrite": {
             "type": "boolean"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "Content encoding (default utf8)"
           }
         },
         "required": [
@@ -1245,187 +1720,6 @@ export const JC_MANIFEST: JcManifest = {
       "cliCommands": [
         "write"
       ]
-    },
-    {
-      "name": "herdr_orchestrate",
-      "description": "Start a bounded coding-agent terminal through herdr-core with a task prompt. This creates a persistent process.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "task": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 8000,
-            "description": "Task prompt handed to the agent"
-          },
-          "agent": {
-            "type": "string",
-            "enum": [
-              "claude",
-              "codex",
-              "gemini",
-              "opencode",
-              "hermes",
-              "pi"
-            ],
-            "description": "Allowlisted coding agent"
-          },
-          "model": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$",
-            "description": "Model id passed to the selected agent as --model"
-          },
-          "name": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
-            "description": "Unique live terminal name"
-          },
-          "cwd": {
-            "type": "string",
-            "description": "Absolute working directory"
-          },
-          "parent": {
-            "type": "string",
-            "description": "Parent terminal address"
-          },
-          "noParent": {
-            "type": "boolean",
-            "description": "Start without a parent terminal"
-          },
-          "outliveParent": {
-            "type": "boolean",
-            "description": "Keep running after the parent exits"
-          }
-        },
-        "required": [
-          "task"
-        ],
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.exec"
-      ],
-      "actionKind": "jc.process.exec",
-      "risk": "medium",
-      "requiresApproval": true,
-      "group": "process",
-      "pathArguments": [],
-      "cliCommands": []
-    },
-    {
-      "name": "herdr_prompt",
-      "description": "Send a prompt to one herdr-core agent terminal and press Enter; optionally wait for that turn. This mutates a live session.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "terminal": {
-            "type": "string",
-            "description": "Terminal address or machine/terminal address"
-          },
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 8000,
-            "description": "Prompt text pasted to the terminal"
-          },
-          "wait": {
-            "type": "boolean",
-            "description": "Wait for the turn this prompt starts"
-          },
-          "timeoutMs": {
-            "type": "integer",
-            "minimum": 1000,
-            "maximum": 600000,
-            "description": "Wait timeout in milliseconds"
-          }
-        },
-        "required": [
-          "terminal",
-          "text"
-        ],
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.exec"
-      ],
-      "actionKind": "jc.process.exec",
-      "risk": "medium",
-      "requiresApproval": true,
-      "group": "process",
-      "pathArguments": [],
-      "cliCommands": []
-    },
-    {
-      "name": "herdr_read",
-      "description": "Read bounded screen and history output from one herdr-core terminal.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "terminal": {
-            "type": "string",
-            "description": "Terminal address or machine/terminal address"
-          },
-          "lines": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 2000,
-            "default": 100
-          }
-        },
-        "required": [
-          "terminal"
-        ],
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.read"
-      ],
-      "actionKind": "jc.process.read",
-      "risk": "low",
-      "requiresApproval": false,
-      "group": "process",
-      "pathArguments": [],
-      "cliCommands": []
-    },
-    {
-      "name": "herdr_status",
-      "description": "Report herdr-core reachability, version, and live terminal count.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.read"
-      ],
-      "actionKind": "jc.process.read",
-      "risk": "low",
-      "requiresApproval": false,
-      "group": "process",
-      "pathArguments": [],
-      "cliCommands": []
-    },
-    {
-      "name": "herdr_terminals",
-      "description": "List live herdr-core terminals, optionally including all terminals.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "all": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.read"
-      ],
-      "actionKind": "jc.process.read",
-      "risk": "low",
-      "requiresApproval": false,
-      "group": "process",
-      "pathArguments": [],
-      "cliCommands": []
     }
   ]
 };
