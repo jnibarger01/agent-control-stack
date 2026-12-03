@@ -115,12 +115,27 @@ function jcInstalledRelease(dir) {
   }
 }
 const JC_RELEASE = JC ? jcInstalledRelease(JC_DIR) : null;
+// The source bridge runs from apps/dc-mcp-gateway, while the bundled bridge
+// runs from <installed release>/dist. Walk upward to identify a real source
+// checkout only when one actually contains this bridge's location. Deriving
+// the checkout with ../.. misclassifies an installed bundle's releases parent.
+function developmentCheckoutForBridge() {
+  let dir = fs.realpathSync(path.dirname(fileURLToPath(import.meta.url)));
+  while (true) {
+    if (fs.existsSync(path.join(dir, '.git')) && fs.existsSync(path.join(dir, 'apps/dc-mcp-gateway/bridge.js'))) {
+      return dir;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
 // Production pin: JC_REQUIRE_INSTALLED_RELEASE=1 refuses to start unless the
 // runtime is an installed, read-only release outside this development checkout,
 // selected explicitly through JC_RUNTIME_DIR. No fallback to the checkout.
 const JC_REQUIRE_RELEASE = JC && process.env.JC_REQUIRE_INSTALLED_RELEASE === "1";
 if (JC_REQUIRE_RELEASE) {
-  const checkout = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."));
+  const checkout = developmentCheckoutForBridge();
   const reasons = [];
   if (process.env.DC_ARGS) reasons.push("DC_ARGS overrides the runtime entrypoint");
   if (!process.env.JC_RUNTIME_DIR) reasons.push("JC_RUNTIME_DIR is not set");
@@ -128,7 +143,7 @@ if (JC_REQUIRE_RELEASE) {
   else {
     if (JC_RELEASE.packageName !== "@agent-control-stack/jace-commander") reasons.push(`unexpected package ${JC_RELEASE.packageName}`);
     if (!JC_RELEASE.readOnly) reasons.push(`${JC_RELEASE.realDir} is writable`);
-    if (JC_RELEASE.realDir === checkout || JC_RELEASE.realDir.startsWith(checkout + path.sep)) {
+    if (checkout && (JC_RELEASE.realDir === checkout || JC_RELEASE.realDir.startsWith(checkout + path.sep))) {
       reasons.push(`${JC_RELEASE.realDir} is inside the development checkout ${checkout}`);
     }
   }
