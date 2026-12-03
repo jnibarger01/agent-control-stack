@@ -151,7 +151,7 @@ const migrationFiles = [
   { version: 72, name: "cua_browser_execution", filename: "072_cua_browser_execution.sql" },
   { version: 73, name: "advisor_consultations", filename: "073_advisor_consultations.sql" },
   { version: 74, name: "advisor_consultation_fencing", filename: "074_advisor_consultation_fencing.sql" },
-  // 075 remains reserved for separately integrating ARES / JC context-pack work.
+  { version: 75, name: "jace_commander_context_pack", filename: "075_jace_commander_context_pack.sql" },
   { version: 76, name: "jace_commander_native_tools", filename: "076_jace_commander_native_tools.sql" },
   { version: 77, name: "jace_mem_capability_issuances", filename: "077_jace_mem_capability_issuances.sql" },
   { version: 78, name: "jc_native_gui_tools", filename: "078_jc_native_gui_tools.sql" }
@@ -166,7 +166,6 @@ const migrationFiles = [
  */
 export const RESERVED_MIGRATION_VERSIONS: Readonly<Record<number, { name: string | null; lineage: string }>> = {
   // A null name holds or retires the version without permitting registration; see docs/migrations/reservations.md.
-  75: { name: null, lineage: "ARES / JC context-pack integration (#400)" },
   79: { name: "device_auth_refresh_recovery", lineage: "JCA2 device auth (#459, #469)" },
   80: { name: "device_auth_dpop", lineage: "JCA2 device auth (#459, #469)" },
   81: { name: "black_box_durable", lineage: "JC kernel witness (feat/jc-kernel-witness-*)" },

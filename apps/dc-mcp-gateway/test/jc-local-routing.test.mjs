@@ -148,8 +148,7 @@ test('routing: implicit missing policy is uniform local; precedence is tool > pr
   const table = { default: 'local', providers: {}, tools: {} };
   assert.equal(resolveAuthorizer(table, 'read_file'), 'local');
   assert.equal(resolveAuthorizer(table, 'nope'), undefined);
-  assert.equal(Object.keys(JC_TOOL_PROVIDERS).length, 42);
-});
+  assert.equal(Object.keys(JC_TOOL_PROVIDERS).length, 43);});
 
 test('stripAuthorityMeta removes capability and acs* metadata and keeps the rest', () => {
   const out = stripAuthorityMeta(toolCall('read_file', { path: '/x' }, { capability: 'c', acsCapability: 'c', acsLeaseBinding: {}, progressToken: 't' }));

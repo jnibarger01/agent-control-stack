@@ -123,11 +123,10 @@ describe.skipIf(!E2E_ENABLED)("E2E JC-2: writes, processes, git, doctor via /jc/
     box?.cleanup();
   });
 
-  it("live tools/list is exactly the manifest's descriptors (42 tools)", async () => {
+  it("live tools/list is exactly the manifest's descriptors (43 tools)", async () => {
     const listed = await mcp.post({ jsonrpc: "2.0", id: 901, method: "tools/list", params: {} });
     const tools = listed.body.result.tools as Array<{ name: string; description: string; inputSchema: unknown }>;
-    expect(tools).toHaveLength(jcToolNames().length);
-    expect(tools).toHaveLength(42);
+    expect(tools).toHaveLength(43);
     expect(tools.map((tool) => tool.name).sort()).toEqual([...jcToolNames()].sort());
     const byName = <T extends { name: string }>(left: T, right: T) => left.name.localeCompare(right.name);
     expect(
@@ -263,7 +262,9 @@ describe.skipIf(!E2E_ENABLED)("E2E JC-2: writes, processes, git, doctor via /jc/
     await unattested.close();
     const direct = new McpHttpClient(url, () => {
       const iat = Math.floor(Date.now() / 1000);
-      const payload = Buffer.from(JSON.stringify({ sub: "operator", client_id: "e2e", jti: "e2e", iat, exp: iat + 60 })).toString("base64url");
+      const payload = Buffer.from(
+        JSON.stringify({ sub: "operator", client_id: "e2e", jti: "e2e", iat, exp: iat + 60 })
+      ).toString("base64url");
       const signature = createHmac("sha256", EXECUTION_TOKEN).update(payload).digest("base64url");
       return { "x-dc-agent": "operator", "x-dc-attestation": `${payload}.${signature}` };
     });
@@ -378,7 +379,13 @@ describe.skipIf(!E2E_ENABLED)("E2E JC-2: writes, processes, git, doctor via /jc/
     const server = Object.fromEntries(
       report.server.checks.map((check: { name: string; ok: boolean }) => [check.name, check.ok])
     );
-    expect(server).toMatchObject({ manifest: true, "capability verification": true, "runtime path": true, "workload isolation": true, acs: true });
-    expect(report.server.liveHandlerCount).toBe(42);
+    expect(server).toMatchObject({
+      manifest: true,
+      "capability verification": true,
+      "runtime path": true,
+      "workload isolation": true,
+      acs: true
+    });
+    expect(report.server.liveHandlerCount).toBe(43);
   });
 });

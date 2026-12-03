@@ -17,8 +17,8 @@
  * Every filesystem and uid call goes through `RootControlledFileIo`, so tests can model root-owned trees
  * without running as root. Production always uses `defaultRootControlledFileIo`.
  */
-import fs from 'node:fs';
-import path from 'node:path';
+import fs from "node:fs";
+import path from "node:path";
 
 export interface RootControlledStat {
   uid: number;
@@ -49,7 +49,8 @@ export class RootControlledFileError extends Error {}
 export const defaultRootControlledFileIo: RootControlledFileIo = {
   lstat: (p) => fs.lstatSync(p),
   realpath: (p) => fs.realpathSync(p),
-  openNoFollow: (p) => fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)),
+  openNoFollow: (p) =>
+    fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)),
   fstat: (fd) => fs.fstatSync(fd),
   read: (fd, maxBytes) => {
     const buffer = Buffer.alloc(maxBytes + 1);
@@ -71,7 +72,7 @@ export const defaultRootControlledFileIo: RootControlledFileIo = {
       return false; // EACCES / EROFS: not writable by us, which is what we require.
     }
   },
-  geteuid: () => process.geteuid?.(),
+  geteuid: () => process.geteuid?.()
 };
 
 export interface RootControlledOptions {
@@ -83,10 +84,14 @@ export interface RootControlledOptions {
 function checkComponent(p: string, stat: RootControlledStat, io: RootControlledFileIo, label: string): void {
   // An owner can always chmod the path writable again, so a read-only mode on a path we own proves nothing.
   const me = io.geteuid();
-  if (me !== undefined && me !== 0 && stat.uid === me) throw new RootControlledFileError(`${p} is owned by the ${label} (uid ${me}); it could make it writable again`);
+  if (me !== undefined && me !== 0 && stat.uid === me)
+    throw new RootControlledFileError(`${p} is owned by the ${label} (uid ${me}); it could make it writable again`);
   if ((stat.mode & 0o022) !== 0) throw new RootControlledFileError(`${p} is group/world-writable`);
   if (stat.uid !== 0) throw new RootControlledFileError(`${p} is not owned by root (uid ${stat.uid})`);
-  if (io.writable(p)) throw new RootControlledFileError(`${p} is writable by the ${label} process (uid ${me ?? '?'}); a file the process can edit cannot be trusted`);
+  if (io.writable(p))
+    throw new RootControlledFileError(
+      `${p} is writable by the ${label} process (uid ${me ?? "?"}); a file the process can edit cannot be trusted`
+    );
 }
 
 function components(resolved: string): string[] {
@@ -104,10 +109,14 @@ function components(resolved: string): string[] {
  * Throws unless `filePath` is a root-controlled chain (see the module header). Returns the lstat of the
  * canonical file and its canonical path. Does not read the file.
  */
-export function assertRootControlledPath(filePath: string, options: RootControlledOptions = {}): { realPath: string; stat: RootControlledStat } {
+export function assertRootControlledPath(
+  filePath: string,
+  options: RootControlledOptions = {}
+): { realPath: string; stat: RootControlledStat } {
   const io = options.io ?? defaultRootControlledFileIo;
-  const label = options.accountLabel ?? 'JC account';
-  if (process.platform === 'win32' && io === defaultRootControlledFileIo) throw new RootControlledFileError('root-controlled files require POSIX ownership');
+  const label = options.accountLabel ?? "JC account";
+  if (process.platform === "win32" && io === defaultRootControlledFileIo)
+    throw new RootControlledFileError("root-controlled files require POSIX ownership");
   const resolved = path.resolve(filePath);
   // Pass 1, literal path: a symlink component is tolerated only if root owns the link itself.
   let sawLink = false;
@@ -136,7 +145,11 @@ export function assertRootControlledPath(filePath: string, options: RootControll
  * Reads a root-controlled regular file of at most `maxBytes`, from the same inode that passed the chain
  * check. Throws RootControlledFileError on any violation; a missing file rethrows the ENOENT error.
  */
-export function readRootControlledFile(filePath: string, maxBytes: number, options: RootControlledOptions = {}): string {
+export function readRootControlledFile(
+  filePath: string,
+  maxBytes: number,
+  options: RootControlledOptions = {}
+): string {
   const io = options.io ?? defaultRootControlledFileIo;
   const { realPath, stat } = assertRootControlledPath(filePath, { ...options, io });
   if (!stat.isFile()) throw new RootControlledFileError(`${realPath} is not a regular file`);
@@ -144,18 +157,20 @@ export function readRootControlledFile(filePath: string, maxBytes: number, optio
   try {
     fd = io.openNoFollow(realPath);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw error;
     throw new RootControlledFileError(`${realPath} could not be opened without following links`);
   }
   try {
     const opened = io.fstat(fd);
-    if (opened.dev !== stat.dev || opened.ino !== stat.ino) throw new RootControlledFileError(`${realPath} was replaced between the ownership check and the read`);
+    if (opened.dev !== stat.dev || opened.ino !== stat.ino)
+      throw new RootControlledFileError(`${realPath} was replaced between the ownership check and the read`);
     if (!opened.isFile()) throw new RootControlledFileError(`${realPath} is not a regular file`);
-    if (opened.uid !== 0 || (opened.mode & 0o022) !== 0) throw new RootControlledFileError(`${realPath} changed ownership or mode between the check and the read`);
+    if (opened.uid !== 0 || (opened.mode & 0o022) !== 0)
+      throw new RootControlledFileError(`${realPath} changed ownership or mode between the check and the read`);
     if (opened.size > maxBytes) throw new RootControlledFileError(`${realPath} exceeds ${maxBytes} bytes`);
     const bytes = io.read(fd, maxBytes);
     if (bytes.length > maxBytes) throw new RootControlledFileError(`${realPath} exceeds ${maxBytes} bytes`);
-    return bytes.toString('utf8');
+    return bytes.toString("utf8");
   } finally {
     io.close(fd);
   }

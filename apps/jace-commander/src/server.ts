@@ -53,6 +53,7 @@ import { checkPolicyConstraints, defaultAcsModes, loadJcPolicy, type JcPolicyLoa
 import { ApproverClient, ApproverUnavailable, type AuthorizeReply } from './approver-client.js';
 import { JcLocalTokenError, JcLocalTokenVerifier, type JcLocalAuthorization } from './local-token.js';
 import { jcConfigView, jcDoctor, jcPing } from './doctor.js';
+import { buildContextPack } from './context-pack.js';
 import { defaultDeniedRoots, getFileInfo, listDirectory, readFile, readMultipleFiles, type JcFsPolicy } from './filesystem.js';
 import { gitAdd, gitBranch, gitCommit, gitDiff, gitFetch, gitLog, gitPush, gitShow, gitStatus } from './git-ops.js';
 import { createDirectory, deleteFile, editBlock, moveFile, writeFile } from './mutations.js';
@@ -568,6 +569,7 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
     get_more_search_results: async (args, _capability, owner) => ok(search.more(args, owner)),
     list_searches: async (_args, _capability, owner) => ok(search.list(owner)),
     stop_search: async (args, _capability, owner) => ok(search.stop(args, owner)),
+    context_pack: async (args) => ok(await buildContextPack(args as Parameters<typeof buildContextPack>[0], fsPolicy)),
     write_file: async (args) => ok(await writeFile(args, fsPolicy)),
     create_directory: async (args) => ok(await createDirectory(args, fsPolicy)),
     move_file: async (args) => ok(await moveFile(args, fsPolicy)),

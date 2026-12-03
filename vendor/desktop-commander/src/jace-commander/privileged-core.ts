@@ -20,16 +20,16 @@
  * local command blocklist second-guesses it. It does NOT mean ambient sudo:
  * each capability authorizes one exact invocation, once.
  */
-import { spawn } from 'node:child_process';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { FileNonceStore, JcAuthorizationError, JcCapabilityVerifier, type JcAuthorization } from './contract.js';
-import { JcLocalTokenError, JcLocalTokenVerifier, type JcLocalAuthorization } from './local-token.js';
-import { JsonlTraceChain, redactArgv } from './looptrace.js';
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { FileNonceStore, JcAuthorizationError, JcCapabilityVerifier, type JcAuthorization } from "./contract.js";
+import { JcLocalTokenError, JcLocalTokenVerifier, type JcLocalAuthorization } from "./local-token.js";
+import { JsonlTraceChain, redactArgv } from "./looptrace.js";
 
-export const PRIVILEGED_TOOL = 'privileged_exec';
-export const DEFAULT_PRIVILEGED_CONFIG_PATH = '/etc/jace-commander/privileged.json';
+export const PRIVILEGED_TOOL = "privileged_exec";
+export const DEFAULT_PRIVILEGED_CONFIG_PATH = "/etc/jace-commander/privileged.json";
 export const MAX_REQUEST_BYTES = 256 * 1024;
 export const MAX_OUTPUT_BYTES = 1024 * 1024;
 export const DEFAULT_TIMEOUT_MS = 60_000;
@@ -37,7 +37,7 @@ export const HARD_MAX_TIMEOUT_MS = 600_000;
 const MAX_ARGV = 256;
 const MAX_ARG_CHARS = 8192;
 const MAX_STDIN_CHARS = 64 * 1024;
-const SECURE_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+const SECURE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 export interface PrivilegedConfig {
   /** base64url SPKI DER Ed25519 public key of the ACS acs.jc.v1 issuer. */
@@ -60,17 +60,20 @@ export interface PrivilegedArguments {
 }
 
 export type PrivilegedErrorCode =
-  | 'PRIVILEGED_REQUEST_INVALID'
-  | 'PRIVILEGED_ARGUMENTS_INVALID'
-  | 'PRIVILEGED_CONFIG_INVALID'
-  | 'PRIVILEGED_AUDIT_UNAVAILABLE'
-  | 'PRIVILEGED_EXECUTABLE_UNTRUSTED'
-  | 'PRIVILEGED_SPAWN_FAILED';
+  | "PRIVILEGED_REQUEST_INVALID"
+  | "PRIVILEGED_ARGUMENTS_INVALID"
+  | "PRIVILEGED_CONFIG_INVALID"
+  | "PRIVILEGED_AUDIT_UNAVAILABLE"
+  | "PRIVILEGED_EXECUTABLE_UNTRUSTED"
+  | "PRIVILEGED_SPAWN_FAILED";
 
 export class PrivilegedError extends Error {
-  constructor(public readonly code: PrivilegedErrorCode, message: string) {
+  constructor(
+    public readonly code: PrivilegedErrorCode,
+    message: string
+  ) {
     super(message);
-    this.name = 'PrivilegedError';
+    this.name = "PrivilegedError";
   }
 }
 
@@ -85,7 +88,7 @@ export interface PrivilegedResult {
   stdoutTruncated: boolean;
   stderrTruncated: boolean;
   authorization: {
-    authority: 'acs.jc.v1' | 'jc.local.v1';
+    authority: "acs.jc.v1" | "jc.local.v1";
     approvalId?: string;
     invocationHash: string;
     /** acs.jc.v1 only */
@@ -105,13 +108,13 @@ export interface PrivilegedRejection {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object') return false;
+  if (value === null || typeof value !== "object") return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
 function argumentsInvalid(message: string): never {
-  throw new PrivilegedError('PRIVILEGED_ARGUMENTS_INVALID', message);
+  throw new PrivilegedError("PRIVILEGED_ARGUMENTS_INVALID", message);
 }
 
 /**
@@ -120,22 +123,30 @@ function argumentsInvalid(message: string): never {
  * the binding.
  */
 export function validatePrivilegedArguments(value: unknown, maxTimeoutMs = HARD_MAX_TIMEOUT_MS): PrivilegedArguments {
-  if (!isPlainObject(value)) argumentsInvalid('arguments must be an object');
-  const allowed = new Set(['argv', 'cwd', 'timeoutMs', 'stdin']);
+  if (!isPlainObject(value)) argumentsInvalid("arguments must be an object");
+  const allowed = new Set(["argv", "cwd", "timeoutMs", "stdin"]);
   for (const key of Object.keys(value)) if (!allowed.has(key)) argumentsInvalid(`unknown argument: ${key}`);
   const { argv, cwd, timeoutMs, stdin } = value;
-  if (!Array.isArray(argv) || argv.length === 0 || argv.length > MAX_ARGV) argumentsInvalid(`argv must have 1..${MAX_ARGV} entries`);
+  if (!Array.isArray(argv) || argv.length === 0 || argv.length > MAX_ARGV)
+    argumentsInvalid(`argv must have 1..${MAX_ARGV} entries`);
   for (const arg of argv) {
-    if (typeof arg !== 'string' || arg.length > MAX_ARG_CHARS || arg.includes('\0')) argumentsInvalid('argv entries must be strings without NUL');
+    if (typeof arg !== "string" || arg.length > MAX_ARG_CHARS || arg.includes("\0"))
+      argumentsInvalid("argv entries must be strings without NUL");
   }
   // An absolute executable removes PATH ambiguity from what the human approved.
-  if (!path.isAbsolute(argv[0]) || path.normalize(argv[0]) !== argv[0]) argumentsInvalid('argv[0] must be a normalized absolute path');
-  if (cwd !== undefined && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || cwd.includes('\0'))) argumentsInvalid('cwd must be an absolute path');
+  if (!path.isAbsolute(argv[0]) || path.normalize(argv[0]) !== argv[0])
+    argumentsInvalid("argv[0] must be a normalized absolute path");
+  if (cwd !== undefined && (typeof cwd !== "string" || !path.isAbsolute(cwd) || cwd.includes("\0")))
+    argumentsInvalid("cwd must be an absolute path");
   const ceiling = Math.min(maxTimeoutMs, HARD_MAX_TIMEOUT_MS);
-  if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || (timeoutMs as number) < 1 || (timeoutMs as number) > ceiling)) {
+  if (
+    timeoutMs !== undefined &&
+    (!Number.isSafeInteger(timeoutMs) || (timeoutMs as number) < 1 || (timeoutMs as number) > ceiling)
+  ) {
     argumentsInvalid(`timeoutMs must be an integer in [1, ${ceiling}]`);
   }
-  if (stdin !== undefined && (typeof stdin !== 'string' || stdin.length > MAX_STDIN_CHARS)) argumentsInvalid('stdin must be a string <= 64 KiB');
+  if (stdin !== undefined && (typeof stdin !== "string" || stdin.length > MAX_STDIN_CHARS))
+    argumentsInvalid("stdin must be a string <= 64 KiB");
   return value as unknown as PrivilegedArguments;
 }
 
@@ -148,40 +159,50 @@ export function loadPrivilegedConfig(configPath: string, enforceRootOwnership: b
   let raw: string;
   try {
     if (enforceRootOwnership) assertRootOwnedChain(configPath);
-    raw = fs.readFileSync(configPath, 'utf8');
+    raw = fs.readFileSync(configPath, "utf8");
   } catch (error) {
     if (error instanceof PrivilegedError) throw error;
-    throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', 'privileged config is unreadable');
+    throw new PrivilegedError("PRIVILEGED_CONFIG_INVALID", "privileged config is unreadable");
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', 'privileged config is not valid JSON');
+    throw new PrivilegedError("PRIVILEGED_CONFIG_INVALID", "privileged config is not valid JSON");
   }
-  if (!isPlainObject(parsed)) throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', 'privileged config must be an object');
+  if (!isPlainObject(parsed))
+    throw new PrivilegedError("PRIVILEGED_CONFIG_INVALID", "privileged config must be an object");
   const { acsPublicKey, acsKeyId, runtimeId, nonceDir, auditPath, maxTimeoutMs } = parsed;
   const strings = { acsPublicKey, acsKeyId, runtimeId, nonceDir, auditPath };
   for (const [key, entry] of Object.entries(strings)) {
-    if (typeof entry !== 'string' || entry.length === 0) throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', `config.${key} is required`);
+    if (typeof entry !== "string" || entry.length === 0)
+      throw new PrivilegedError("PRIVILEGED_CONFIG_INVALID", `config.${key} is required`);
   }
   if (!path.isAbsolute(nonceDir as string) || !path.isAbsolute(auditPath as string)) {
-    throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', 'config nonceDir/auditPath must be absolute');
+    throw new PrivilegedError("PRIVILEGED_CONFIG_INVALID", "config nonceDir/auditPath must be absolute");
   }
   if (maxTimeoutMs !== undefined && (!Number.isSafeInteger(maxTimeoutMs) || (maxTimeoutMs as number) < 1)) {
-    throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', 'config.maxTimeoutMs must be a positive integer');
+    throw new PrivilegedError("PRIVILEGED_CONFIG_INVALID", "config.maxTimeoutMs must be a positive integer");
   }
   const { localPublicKey, localKeyId } = parsed;
   if ((localPublicKey === undefined) !== (localKeyId === undefined)) {
-    throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', 'config.localPublicKey and config.localKeyId must be set together');
+    throw new PrivilegedError(
+      "PRIVILEGED_CONFIG_INVALID",
+      "config.localPublicKey and config.localKeyId must be set together"
+    );
   }
   if (localPublicKey !== undefined) {
-    if (typeof localPublicKey !== 'string' || typeof localKeyId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(localPublicKey) || !/^[A-Za-z0-9._:-]{1,64}$/.test(localKeyId)) {
-      throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', 'config.localPublicKey/localKeyId are malformed');
+    if (
+      typeof localPublicKey !== "string" ||
+      typeof localKeyId !== "string" ||
+      !/^[A-Za-z0-9_-]+$/.test(localPublicKey) ||
+      !/^[A-Za-z0-9._:-]{1,64}$/.test(localKeyId)
+    ) {
+      throw new PrivilegedError("PRIVILEGED_CONFIG_INVALID", "config.localPublicKey/localKeyId are malformed");
     }
     // Two anchors must be two different keys: otherwise an artifact for one authority could be read as the other's.
     if (localKeyId === acsKeyId || localPublicKey === acsPublicKey) {
-      throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', 'config local and ACS trust anchors must differ');
+      throw new PrivilegedError("PRIVILEGED_CONFIG_INVALID", "config local and ACS trust anchors must differ");
     }
   }
   return parsed as unknown as PrivilegedConfig;
@@ -198,7 +219,7 @@ export function loadPrivilegedConfig(configPath: string, enforceRootOwnership: b
  */
 export function assertRootControlledExecutable(executable: string): void {
   const untrusted = (why: string): never => {
-    throw new PrivilegedError('PRIVILEGED_EXECUTABLE_UNTRUSTED', `argv[0] is not root-controlled: ${why}`);
+    throw new PrivilegedError("PRIVILEGED_EXECUTABLE_UNTRUSTED", `argv[0] is not root-controlled: ${why}`);
   };
   const checkNode = (node: string) => {
     const stat = fs.lstatSync(node);
@@ -222,7 +243,7 @@ export function assertRootControlledExecutable(executable: string): void {
     checkChain(resolved);
   } catch (error) {
     if (error instanceof PrivilegedError) throw error;
-    return untrusted('path does not exist or is unreadable');
+    return untrusted("path does not exist or is unreadable");
   }
   if (!fs.statSync(resolved).isFile()) untrusted(`${resolved} is not a regular file`);
 }
@@ -232,7 +253,10 @@ function assertRootOwnedChain(target: string): void {
   for (;;) {
     const stat = fs.lstatSync(current);
     if (stat.isSymbolicLink() || stat.uid !== 0 || (stat.mode & 0o022) !== 0) {
-      throw new PrivilegedError('PRIVILEGED_CONFIG_INVALID', `privileged config path is not exclusively root-controlled: ${current}`);
+      throw new PrivilegedError(
+        "PRIVILEGED_CONFIG_INVALID",
+        `privileged config path is not exclusively root-controlled: ${current}`
+      );
     }
     const parent = path.dirname(current);
     if (parent === current) return;
@@ -247,24 +271,28 @@ export interface ExecuteDependencies {
 }
 
 function sha256(data: string): string {
-  return crypto.createHash('sha256').update(data, 'utf8').digest('hex');
+  return crypto.createHash("sha256").update(data, "utf8").digest("hex");
 }
 
 export async function executePrivileged(
   request: unknown,
   config: PrivilegedConfig,
-  deps: ExecuteDependencies = {},
+  deps: ExecuteDependencies = {}
 ): Promise<PrivilegedResult | PrivilegedRejection> {
   try {
-    if (!isPlainObject(request)) throw new PrivilegedError('PRIVILEGED_REQUEST_INVALID', 'request must be an object');
+    if (!isPlainObject(request)) throw new PrivilegedError("PRIVILEGED_REQUEST_INVALID", "request must be an object");
     const keys = Object.keys(request).sort();
-    if (keys.join(',') !== 'arguments,capability') throw new PrivilegedError('PRIVILEGED_REQUEST_INVALID', 'request must be {capability, arguments}');
+    if (keys.join(",") !== "arguments,capability")
+      throw new PrivilegedError("PRIVILEGED_REQUEST_INVALID", "request must be {capability, arguments}");
 
     const args = validatePrivilegedArguments(request.arguments, config.maxTimeoutMs);
     const nonceStore = new FileNonceStore(config.nonceDir);
-    const envelopeKeyId = isPlainObject(request.capability) && typeof request.capability.keyId === 'string' ? request.capability.keyId : undefined;
+    const envelopeKeyId =
+      isPlainObject(request.capability) && typeof request.capability.keyId === "string"
+        ? request.capability.keyId
+        : undefined;
     let attribution: Record<string, unknown>;
-    let authorization: PrivilegedResult['authorization'];
+    let authorization: PrivilegedResult["authorization"];
     if (config.localKeyId !== undefined && envelopeKeyId === config.localKeyId) {
       // Local anchor: approverd's jc.local.v1 token for exactly this argv, verified here against root-owned config.
       const local: JcLocalAuthorization = new JcLocalTokenVerifier({
@@ -272,75 +300,88 @@ export async function executePrivileged(
         keyId: config.localKeyId,
         runtimeId: config.runtimeId,
         nonceStore,
-        now: deps.now,
+        now: deps.now
       }).verify(PRIVILEGED_TOOL, request.arguments, request.capability);
       assertRootControlledExecutable(args.argv[0]);
       attribution = {
-        authority: 'jc.local.v1',
+        authority: "jc.local.v1",
         approvalId: local.approvalId,
         approverId: local.approverId,
         tokenId: local.tokenId,
         invocationHash: local.invocationHash,
-        nonceHash: local.nonceHash,
+        nonceHash: local.nonceHash
       };
-      authorization = { authority: 'jc.local.v1', approvalId: local.approvalId, approverId: local.approverId, tokenId: local.tokenId, invocationHash: local.invocationHash };
+      authorization = {
+        authority: "jc.local.v1",
+        approvalId: local.approvalId,
+        approverId: local.approverId,
+        tokenId: local.tokenId,
+        invocationHash: local.invocationHash
+      };
     } else {
       const auth = new JcCapabilityVerifier({
         publicKey: config.acsPublicKey,
         keyId: config.acsKeyId,
         runtimeId: config.runtimeId,
         nonceStore,
-        now: deps.now,
+        now: deps.now
       }).verify(PRIVILEGED_TOOL, request.arguments, request.capability);
       assertRootControlledExecutable(args.argv[0]);
       attribution = {
-        authority: 'acs.jc.v1',
+        authority: "acs.jc.v1",
         workItemId: auth.workItemId,
         attemptId: auth.attemptId,
         approvalId: auth.approvalId,
         invocationHash: auth.invocationHash,
         actionHash: auth.actionHash,
-        nonceHash: auth.nonceHash,
+        nonceHash: auth.nonceHash
       };
       authorization = {
-        authority: 'acs.jc.v1',
+        authority: "acs.jc.v1",
         workItemId: auth.workItemId,
         attemptId: auth.attemptId,
         approvalId: auth.approvalId,
         invocationHash: auth.invocationHash,
-        actionHash: auth.actionHash,
+        actionHash: auth.actionHash
       };
     }
 
-    const audit = new JsonlTraceChain(config.auditPath, 'jc-privileged-exec');
+    const audit = new JsonlTraceChain(config.auditPath, "jc-privileged-exec");
     // Boundary 1: durable intent BEFORE the side effect. No audit, no exec.
     try {
       // argv is evidence, not a secret store: argv-aware redaction, bound to the
       // exact approved argv through attribution.invocationHash.
-      audit.append('tool_call_started', {
+      audit.append("tool_call_started", {
         tool: PRIVILEGED_TOOL,
         argv: redactArgv(args.argv),
         argvCount: args.argv.length,
-        cwd: args.cwd ?? '/',
-        ...attribution,
+        cwd: args.cwd ?? "/",
+        ...attribution
       });
     } catch {
-      throw new PrivilegedError('PRIVILEGED_AUDIT_UNAVAILABLE', 'privileged audit chain unavailable; refusing to execute');
+      throw new PrivilegedError(
+        "PRIVILEGED_AUDIT_UNAVAILABLE",
+        "privileged audit chain unavailable; refusing to execute"
+      );
     }
 
     let outcome: ProcessOutcome;
     try {
-      outcome = await runProcess(args, deps.envOverride ?? {
-        PATH: SECURE_PATH,
-        HOME: '/root',
-        LANG: 'C.UTF-8',
-        JC_WORK_ITEM_ID: typeof attribution.workItemId === 'string' ? attribution.workItemId : '',
-        JC_APPROVAL_ID: typeof attribution.approvalId === 'string' ? attribution.approvalId : '',
-      }, config.maxTimeoutMs);
+      outcome = await runProcess(
+        args,
+        deps.envOverride ?? {
+          PATH: SECURE_PATH,
+          HOME: "/root",
+          LANG: "C.UTF-8",
+          JC_WORK_ITEM_ID: typeof attribution.workItemId === "string" ? attribution.workItemId : "",
+          JC_APPROVAL_ID: typeof attribution.approvalId === "string" ? attribution.approvalId : ""
+        },
+        config.maxTimeoutMs
+      );
     } catch (error) {
       // Close the intent record so the chain never shows a dangling start.
       try {
-        audit.append('tool_call_finished', { tool: PRIVILEGED_TOOL, ...attribution, spawnFailed: true });
+        audit.append("tool_call_finished", { tool: PRIVILEGED_TOOL, ...attribution, spawnFailed: true });
       } catch {
         // Surfacing the spawn failure matters more than this secondary gap.
       }
@@ -350,7 +391,7 @@ export async function executePrivileged(
     // Boundary 2: outcome. Output content is not audited, only its digest.
     let auditEventHash: string;
     try {
-      auditEventHash = audit.append('tool_call_finished', {
+      auditEventHash = audit.append("tool_call_finished", {
         tool: PRIVILEGED_TOOL,
         ...attribution,
         exitCode: outcome.exitCode,
@@ -358,22 +399,23 @@ export async function executePrivileged(
         timedOut: outcome.timedOut,
         durationMs: outcome.durationMs,
         stdoutSha256: sha256(outcome.stdout),
-        stderrSha256: sha256(outcome.stderr),
+        stderrSha256: sha256(outcome.stderr)
       }).hash;
     } catch {
       // The command already ran; report it but make the audit gap explicit.
-      auditEventHash = 'AUDIT_APPEND_FAILED_AFTER_EXECUTION';
+      auditEventHash = "AUDIT_APPEND_FAILED_AFTER_EXECUTION";
     }
 
     return {
       ok: true,
       ...outcome,
       authorization,
-      auditEventHash,
+      auditEventHash
     };
   } catch (error) {
-    if (error instanceof JcAuthorizationError || error instanceof JcLocalTokenError || error instanceof PrivilegedError) return { ok: false, code: error.code };
-    return { ok: false, code: 'PRIVILEGED_INTERNAL_ERROR' };
+    if (error instanceof JcAuthorizationError || error instanceof JcLocalTokenError || error instanceof PrivilegedError)
+      return { ok: false, code: error.code };
+    return { ok: false, code: "PRIVILEGED_INTERNAL_ERROR" };
   }
 }
 
@@ -392,11 +434,11 @@ function runProcess(args: PrivilegedArguments, env: NodeJS.ProcessEnv, maxTimeou
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const child = spawn(args.argv[0], args.argv.slice(1), {
-      cwd: args.cwd ?? '/',
+      cwd: args.cwd ?? "/",
       env,
       shell: false,
       detached: true, // own process group so a timeout kills the whole tree
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ["pipe", "pipe", "pipe"]
     });
     const collect = () => ({ chunks: [] as Buffer[], size: 0, truncated: false });
     const out = collect();
@@ -411,37 +453,47 @@ function runProcess(args: PrivilegedArguments, env: NodeJS.ProcessEnv, maxTimeou
       sink.size += Math.min(chunk.length, room);
       if (chunk.length > room) sink.truncated = true;
     };
-    child.stdout.on('data', onData(out));
-    child.stderr.on('data', onData(err));
+    child.stdout.on("data", onData(out));
+    child.stderr.on("data", onData(err));
 
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        if (child.pid) process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        child.kill('SIGKILL');
-      }
-    }, args.timeoutMs ?? Math.min(DEFAULT_TIMEOUT_MS, maxTimeoutMs ?? DEFAULT_TIMEOUT_MS));
+    const timer = setTimeout(
+      () => {
+        timedOut = true;
+        try {
+          if (child.pid) process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      },
+      args.timeoutMs ?? Math.min(DEFAULT_TIMEOUT_MS, maxTimeoutMs ?? DEFAULT_TIMEOUT_MS)
+    );
 
-    child.on('error', (error) => {
+    child.on("error", (error) => {
       clearTimeout(timer);
-      reject(new PrivilegedError('PRIVILEGED_SPAWN_FAILED', `spawn failed: ${(error as NodeJS.ErrnoException).code ?? 'error'}`));
+      reject(
+        new PrivilegedError(
+          "PRIVILEGED_SPAWN_FAILED",
+          `spawn failed: ${(error as NodeJS.ErrnoException).code ?? "error"}`
+        )
+      );
     });
-    child.on('close', (exitCode, signal) => {
+    child.on("close", (exitCode, signal) => {
       clearTimeout(timer);
       resolve({
         exitCode,
         signal,
         timedOut,
         durationMs: Date.now() - started,
-        stdout: Buffer.concat(out.chunks).toString('utf8'),
-        stderr: Buffer.concat(err.chunks).toString('utf8'),
+        stdout: Buffer.concat(out.chunks).toString("utf8"),
+        stderr: Buffer.concat(err.chunks).toString("utf8"),
         stdoutTruncated: out.truncated,
-        stderrTruncated: err.truncated,
+        stderrTruncated: err.truncated
       });
     });
-    child.stdin.on('error', () => { /* child may exit before reading stdin */ });
-    child.stdin.end(args.stdin ?? '');
+    child.stdin.on("error", () => {
+      /* child may exit before reading stdin */
+    });
+    child.stdin.end(args.stdin ?? "");
   });
 }

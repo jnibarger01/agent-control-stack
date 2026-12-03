@@ -1,0 +1,108 @@
+{
+  "vectors": [
+    {
+      "name": "json quoted key",
+      "input": "{\"password\":\"{{horse}}\"}",
+      "absent": ["{{horse}}"],
+      "present": ["[REDACTED:assignment]"]
+    },
+    {
+      "name": "json unsafe integer beside a secret keeps its digits",
+      "input": "{\"account_id\":9007199254740993,\"password\":\"{{horse}}\"}",
+      "absent": ["{{horse}}"],
+      "present": ["\"account_id\":9007199254740993", "[REDACTED:assignment]"]
+    },
+    {
+      "name": "json secret value containing spaces",
+      "input": "{\"password\": \"{{horse}} battery staple\"}",
+      "absent": ["{{horse}}", "battery staple"],
+      "present": ["[REDACTED:assignment]"]
+    },
+    {
+      "name": "quoted dotenv value containing spaces",
+      "input": "DATABASE_PASSWORD=\"{{horse}} battery staple\"\nHOST=db",
+      "absent": ["{{horse}}", "battery staple"],
+      "present": ["DATABASE_PASSWORD=\"[REDACTED:assignment]\"", "HOST=db"]
+    },
+    {
+      "name": "json secret written with a unicode escape is still redacted",
+      "input": "{\"privateKey\":\"\\u0073ample-credential\"}",
+      "absent": ["ample-credential"],
+      "present": ["\"privateKey\":\"[REDACTED:assignment]\""]
+    },
+    {
+      "name": "duplicate secret keys: the shadowed earlier value is redacted too",
+      "input": "{\"privateKey\":\"{{firstCred}}\",\"privateKey\":\"{{secondCred}}\"}",
+      "absent": ["{{firstCred}}", "{{secondCred}}"],
+      "present": ["[REDACTED:assignment]"]
+    },
+    {
+      "name": "short quoted value does not swallow the next assignment",
+      "input": "PASSWORD=\"short\" API_KEY=\"{{longCred}}\"",
+      "absent": ["{{longCred}}"],
+      "present": ["API_KEY=\"[REDACTED:assignment]\""]
+    },
+    {
+      "name": "json pretty-printed multiline",
+      "input": "{\n  \"api_key\": \"{{apiKey}}\",\n  \"name\": \"svc\"\n}\n",
+      "absent": ["{{apiKey}}"],
+      "present": ["\"name\": \"svc\""]
+    },
+    {
+      "name": "json escaped quote inside a value",
+      "input": "{\"password\": \"{{escaped}}\"}",
+      "absent": ["{{escapedTail}}"],
+      "present": []
+    },
+    {
+      "name": "nested json inside a json string",
+      "input": "{\"config\": \"{\\\"auth_token\\\": \\\"{{nested}}\\\"}\"}",
+      "absent": ["{{nested}}"],
+      "present": []
+    },
+    {
+      "name": "json numeric value under a secret key",
+      "input": "{\"token\": {{numeric}}}",
+      "absent": ["{{numeric}}"],
+      "present": []
+    },
+    {
+      "name": "quoted assignment outside json",
+      "input": "password = \"{{assign}}\"",
+      "absent": ["{{assign}}"],
+      "present": ["[REDACTED:assignment]"]
+    },
+    {
+      "name": "escaped quotes outside json",
+      "input": "config: {\\\"password\\\": \\\"{{escapedAssign}}\\\"}",
+      "absent": ["{{escapedAssign}}"],
+      "present": []
+    },
+    {
+      "name": "yaml nested assignment",
+      "input": "db:\n  password: {{yaml}}\n  host: localhost\n",
+      "absent": ["{{yaml}}"],
+      "present": ["host: localhost"]
+    },
+    {
+      "name": "false positive: tokenizer and token counts",
+      "input": "{\"tokenizer\": \"bert-base-uncased\", \"max_tokens\": 4096}",
+      "unchanged": true
+    },
+    {
+      "name": "false positive: hint and name keys",
+      "input": "password_hint: \"use the usual one\"\nsecret_name: my-secret-store-name\n",
+      "unchanged": true
+    },
+    {
+      "name": "false positive: prose",
+      "input": "The password: is stored in the vault and tokens are rotated.",
+      "unchanged": true
+    },
+    {
+      "name": "a structured placeholder is not counted twice",
+      "input": "{\"password\":\"{{horse}}\"}",
+      "assignmentCount": 1
+    }
+  ]
+}

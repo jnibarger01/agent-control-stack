@@ -24,7 +24,7 @@ export interface JcManifest {
 
 export const JC_MANIFEST: JcManifest = {
   "version": "acs.jc.v1",
-  "manifestHash": "e7f5349217a5dd89aeab3bad20a292130b9af0963cc2efa6aaebd0277301344a",
+  "manifestHash": "9d6ce66db92126bfcd01c1b03c6df41d0d4f5193921ec921fbfe5959d9c29dee",
   "scopes": [
     "fs.read",
     "fs.write",
@@ -136,6 +136,95 @@ export const JC_MANIFEST: JcManifest = {
       "cliCommands": [
         "acs submit"
       ]
+    },
+    {
+      "name": "context_pack",
+      "description": "Assemble a deterministic, budgeted context pack from files and inline text. Each item carries provenance (source, content sha256, trust label), is redacted for common secret shapes, and is fenced as data unless its trust is operator. A file listed in pins with an expected sha256 is dropped as stale when its content differs, rather than read as current.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "description": "Absolute path, contained to the filesystem roots"
+            }
+          },
+          "pins": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "description": "Expected sha256 per path in files"
+          },
+          "fileTrust": {
+            "type": "string",
+            "enum": [
+              "operator",
+              "repo",
+              "tool-output",
+              "external"
+            ]
+          },
+          "inline": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 65536
+                },
+                "trust": {
+                  "type": "string",
+                  "enum": [
+                    "operator",
+                    "repo",
+                    "tool-output",
+                    "external"
+                  ]
+                },
+                "priority": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "id",
+                "text",
+                "trust"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "budgetTokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200000
+          }
+        },
+        "additionalProperties": false
+      },
+      "scopes": [
+        "fs.read"
+      ],
+      "actionKind": "jc.fs.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "filesystem",
+      "pathArguments": [
+        "files"
+      ],
+      "cliCommands": []
     },
     {
       "name": "create_directory",
@@ -1138,7 +1227,7 @@ export const JC_MANIFEST: JcManifest = {
     },
     {
       "name": "read_process_output",
-      "description": "Read stdout and stderr of a process session you started, from absolute offsets (stream by passing back nextStdoutOffset/nextStderrOffset), optionally waiting for new output.",
+      "description": "Read buffered stdout and stderr for a process or shell session this server started. Pass the returned stdoutNextOffset / stderrNextOffset back as offset / stderrOffset to read only new output. stdoutSkipped reports the UTF-16 code units lost before the retained tail. Offsets and skipped counts are UTF-16 code units of the decoded text, not bytes. waitMs long-polls a running session for new output.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1149,23 +1238,23 @@ export const JC_MANIFEST: JcManifest = {
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Legacy: one offset applied to both streams"
+            "description": "Legacy: absolute stdout cursor"
           },
           "stdoutOffset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Absolute stdout byte offset to read from (streaming cursor)"
+            "description": "Absolute stdout cursor (streaming)"
           },
           "stderrOffset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Absolute stderr byte offset to read from (streaming cursor)"
+            "description": "Absolute stderr cursor (streaming)"
           },
           "waitMs": {
             "type": "integer",
             "minimum": 0,
             "maximum": 60000,
-            "description": "Long-poll: wait up to this long for new output or exit"
+            "description": "Wait up to this long for new output when none is available"
           }
         },
         "required": [

@@ -491,27 +491,19 @@ const TOOL_ROWS: Readonly<Record<JcToolName, ToolRow>> = {
     "execution; approval required in strict mode; no shell"
   ),
   read_process_output: row(
-    "Read stdout and stderr of a process session you started, from absolute offsets (stream by passing back nextStdoutOffset/nextStderrOffset), optionally waiting for new output.",
+    "Read buffered stdout and stderr for a process or shell session this server started. Pass the returned stdoutNextOffset / stderrNextOffset back as offset / stderrOffset to read only new output. stdoutSkipped reports the UTF-16 code units lost before the retained tail. Offsets and skipped counts are UTF-16 code units of the decoded text, not bytes. waitMs long-polls a running session for new output.",
     {
       type: "object",
       properties: {
         sessionId: str("Session id"),
-        offset: { type: "integer", minimum: 0, description: "Legacy: one offset applied to both streams" },
-        stdoutOffset: {
-          type: "integer",
-          minimum: 0,
-          description: "Absolute stdout byte offset to read from (streaming cursor)"
-        },
-        stderrOffset: {
-          type: "integer",
-          minimum: 0,
-          description: "Absolute stderr byte offset to read from (streaming cursor)"
-        },
+        offset: { type: "integer", minimum: 0, description: "Legacy: absolute stdout cursor" },
+        stdoutOffset: { type: "integer", minimum: 0, description: "Absolute stdout cursor (streaming)" },
+        stderrOffset: { type: "integer", minimum: 0, description: "Absolute stderr cursor (streaming)" },
         waitMs: {
           type: "integer",
           minimum: 0,
           maximum: 60000,
-          description: "Long-poll: wait up to this long for new output or exit"
+          description: "Wait up to this long for new output when none is available"
         }
       },
       required: ["sessionId"],
@@ -626,6 +618,47 @@ const TOOL_ROWS: Readonly<Record<JcToolName, ToolRow>> = {
     "medium",
     true,
     "input to a running process is execution; approval binds the exact input"
+  ),
+  context_pack: row(
+    "Assemble a deterministic, budgeted context pack from files and inline text. Each item carries provenance (source, content sha256, trust label), is redacted for common secret shapes, and is fenced as data unless its trust is operator. A file listed in pins with an expected sha256 is dropped as stale when its content differs, rather than read as current.",
+    {
+      type: "object",
+      properties: {
+        files: {
+          type: "array",
+          maxItems: 16,
+          items: str("Absolute path, contained to the filesystem roots")
+        },
+        pins: {
+          type: "object",
+          additionalProperties: { type: "string", pattern: "^[a-f0-9]{64}$" },
+          description: "Expected sha256 per path in files"
+        },
+        fileTrust: { type: "string", enum: ["operator", "repo", "tool-output", "external"] },
+        inline: {
+          type: "array",
+          maxItems: 16,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", minLength: 1, maxLength: 64 },
+              text: { type: "string", maxLength: 65536 },
+              trust: { type: "string", enum: ["operator", "repo", "tool-output", "external"] },
+              priority: { type: "integer", minimum: 0, maximum: 100 }
+            },
+            required: ["id", "text", "trust"],
+            additionalProperties: false
+          }
+        },
+        budgetTokens: { type: "integer", minimum: 1, maximum: 200000 }
+      },
+      additionalProperties: false
+    },
+    ["fs.read"],
+    "jc.fs.read",
+    "low",
+    false,
+    "read-only; file sources are contained to the filesystem roots"
   ),
   git_status: row(
     "Structured git status for a repository inside an allowed root.",
@@ -822,6 +855,7 @@ const TOOL_SURFACE: Readonly<Record<JcToolName, SurfaceRow>> = {
   get_more_search_results: surface("search", [], ["search-results"]),
   list_searches: surface("search", [], ["search-status"]),
   stop_search: surface("search", [], ["search-stop"]),
+  context_pack: surface("filesystem", ["files"], []),
   write_file: surface("filesystem", ["path"], ["write"]),
   create_directory: surface("filesystem", ["path"], ["mkdir"]),
   move_file: surface("filesystem", ["from", "to"], ["mv"]),

@@ -9,10 +9,10 @@
  * Every value is overridable by environment. Nothing here is a secret;
  * tokens come from the credential store (device login) or env at call time.
  */
-import os from 'node:os';
-import path from 'node:path';
+import os from "node:os";
+import path from "node:path";
 
-export const DEFAULT_TAILNET_HOST = 'jacen-ubuntu.tailaa6d41.ts.net';
+export const DEFAULT_TAILNET_HOST = "jacen-ubuntu.tailaa6d41.ts.net";
 
 export interface JcConfig {
   /** Home of the user JC runs as (env HOME, else the OS account home). */
@@ -66,66 +66,75 @@ function httpUrl(raw: string, name: string): string {
   } catch {
     throw new Error(`${name} must be an absolute URL`);
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`${name} must be http(s)`);
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`${name} must be http(s)`);
   if (url.username || url.password) throw new Error(`${name} must not embed credentials`);
-  return url.toString().replace(/\/$/, '');
+  return url.toString().replace(/\/$/, "");
 }
 
 function boundedInt(raw: string | undefined, fallback: number, min: number, max: number, name: string): number {
   if (raw === undefined) return fallback;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${name} must be an integer in [${min}, ${max}]`);
+  if (!Number.isInteger(value) || value < min || value > max)
+    throw new Error(`${name} must be an integer in [${min}, ${max}]`);
   return value;
 }
 
 function splitRoots(raw: string | undefined): string[] {
   if (!raw) return [];
-  return raw.split(path.delimiter).filter(Boolean).map((root) => {
-    if (!path.isAbsolute(root)) throw new Error(`filesystem roots must be absolute paths: ${root}`);
-    return path.resolve(root);
-  });
+  return raw
+    .split(path.delimiter)
+    .filter(Boolean)
+    .map((root) => {
+      if (!path.isAbsolute(root)) throw new Error(`filesystem roots must be absolute paths: ${root}`);
+      return path.resolve(root);
+    });
 }
 
 export function loadJcConfig(env: NodeJS.ProcessEnv = process.env): JcConfig {
   const home = os.homedir();
-  const stateDir = path.resolve(env.JC_STATE_DIR ?? path.join(home, '.jace-commander'));
+  const stateDir = path.resolve(env.JC_STATE_DIR ?? path.join(home, ".jace-commander"));
   const timeout = Number(env.JC_REQUEST_TIMEOUT_MS ?? 8000);
-  if (!Number.isInteger(timeout) || timeout < 100 || timeout > 60_000) throw new Error('JC_REQUEST_TIMEOUT_MS must be an integer in [100, 60000]');
-  const runtimeId = env.JC_RUNTIME_ID ?? `jc-${os.hostname().replace(/[^A-Za-z0-9._:-]/g, '-')}`.slice(0, 128);
+  if (!Number.isInteger(timeout) || timeout < 100 || timeout > 60_000)
+    throw new Error("JC_REQUEST_TIMEOUT_MS must be an integer in [100, 60000]");
+  const runtimeId = env.JC_RUNTIME_ID ?? `jc-${os.hostname().replace(/[^A-Za-z0-9._:-]/g, "-")}`.slice(0, 128);
   return {
     homeDir: env.HOME ? path.resolve(env.HOME) : home,
     stateDir,
-    publicMcpUrl: httpUrl(env.JC_PUBLIC_MCP_URL ?? `https://${DEFAULT_TAILNET_HOST}/jc/mcp`, 'JC_PUBLIC_MCP_URL'),
-    acsUrl: httpUrl(env.JC_ACS_URL ?? 'http://127.0.0.1:3000', 'JC_ACS_URL'),
-    swarmUrl: httpUrl(env.JC_SWARM_URL ?? 'http://127.0.0.1:9711', 'JC_SWARM_URL'),
+    publicMcpUrl: httpUrl(env.JC_PUBLIC_MCP_URL ?? `https://${DEFAULT_TAILNET_HOST}/jc/mcp`, "JC_PUBLIC_MCP_URL"),
+    acsUrl: httpUrl(env.JC_ACS_URL ?? "http://127.0.0.1:3000", "JC_ACS_URL"),
+    swarmUrl: httpUrl(env.JC_SWARM_URL ?? "http://127.0.0.1:9711", "JC_SWARM_URL"),
     // The visualizer binds an ephemeral port unless pinned; no safe default.
-    visualizerUrl: env.JC_VISUALIZER_URL ? httpUrl(env.JC_VISUALIZER_URL, 'JC_VISUALIZER_URL') : undefined,
-    missionRouterDir: path.resolve(env.JC_MISSION_ROUTER_DIR ?? path.join(home, '.mission-router')),
-    traceRoots: (env.JC_TRACE_ROOTS ?? [
-      path.join(home, '.looptrace'),
-      path.join(home, '.mission-router'),
-      path.join(stateDir, 'traces'),
-    ].join(path.delimiter)).split(path.delimiter).filter(Boolean).map((root) => path.resolve(root)),
+    visualizerUrl: env.JC_VISUALIZER_URL ? httpUrl(env.JC_VISUALIZER_URL, "JC_VISUALIZER_URL") : undefined,
+    missionRouterDir: path.resolve(env.JC_MISSION_ROUTER_DIR ?? path.join(home, ".mission-router")),
+    traceRoots: (
+      env.JC_TRACE_ROOTS ??
+      [path.join(home, ".looptrace"), path.join(home, ".mission-router"), path.join(stateDir, "traces")].join(
+        path.delimiter
+      )
+    )
+      .split(path.delimiter)
+      .filter(Boolean)
+      .map((root) => path.resolve(root)),
     fsRoots: splitRoots(env.JC_FS_ROOTS),
     fsWriteRoots: env.JC_FS_WRITE_ROOTS === undefined ? undefined : splitRoots(env.JC_FS_WRITE_ROOTS),
     fsDeniedRoots: splitRoots(env.JC_FS_DENIED_ROOTS),
     runtimeId,
     acsPublicKey: env.JC_ACS_PUBLIC_KEY,
     acsKeyId: env.JC_ACS_KEY_ID,
-    privilegedHelperPath: env.JC_PRIVILEGED_HELPER ?? '/usr/local/libexec/jace-commander/jc-privileged-helper',
-    sudoPath: env.JC_SUDO_PATH ?? '/usr/bin/sudo',
+    privilegedHelperPath: env.JC_PRIVILEGED_HELPER ?? "/usr/local/libexec/jace-commander/jc-privileged-helper",
+    sudoPath: env.JC_SUDO_PATH ?? "/usr/bin/sudo",
     requestTimeoutMs: timeout,
-    policyPath: path.resolve(env.JC_POLICY_PATH ?? '/etc/jace-commander/policy.json'),
+    policyPath: path.resolve(env.JC_POLICY_PATH ?? "/etc/jace-commander/policy.json"),
     policyPathExplicit: env.JC_POLICY_PATH !== undefined,
-    policyUserPath: path.join(stateDir, 'policy.user.json'),
-    policyUnsafeDev: env.JC_POLICY_UNSAFE_DEV === '1',
+    policyUserPath: path.join(stateDir, "policy.user.json"),
+    policyUnsafeDev: env.JC_POLICY_UNSAFE_DEV === "1",
     approverRequestSocket: env.JC_APPROVER_SOCKET ? path.resolve(env.JC_APPROVER_SOCKET) : undefined,
     approverDecideSocket: env.JC_APPROVER_DECIDE_SOCKET ? path.resolve(env.JC_APPROVER_DECIDE_SOCKET) : undefined,
     approverPublicKey: env.JC_APPROVER_PUBLIC_KEY,
     approverKeyId: env.JC_APPROVER_KEY_ID,
-    mirrorUrl: env.JC_ACS_MIRROR_URL ? httpUrl(env.JC_ACS_MIRROR_URL, 'JC_ACS_MIRROR_URL') : undefined,
-    mirrorIntervalMs: boundedInt(env.JC_ACS_MIRROR_INTERVAL_MS, 5000, 100, 3_600_000, 'JC_ACS_MIRROR_INTERVAL_MS'),
-    gatewayMetaTrusted: env.JC_GATEWAY_META_TRUSTED === '1',
-    mirrorMaxPending: boundedInt(env.JC_ACS_MIRROR_MAX_PENDING, 5000, 10, 1_000_000, 'JC_ACS_MIRROR_MAX_PENDING'),
+    mirrorUrl: env.JC_ACS_MIRROR_URL ? httpUrl(env.JC_ACS_MIRROR_URL, "JC_ACS_MIRROR_URL") : undefined,
+    mirrorIntervalMs: boundedInt(env.JC_ACS_MIRROR_INTERVAL_MS, 5000, 100, 3_600_000, "JC_ACS_MIRROR_INTERVAL_MS"),
+    gatewayMetaTrusted: env.JC_GATEWAY_META_TRUSTED === "1",
+    mirrorMaxPending: boundedInt(env.JC_ACS_MIRROR_MAX_PENDING, 5000, 10, 1_000_000, "JC_ACS_MIRROR_MAX_PENDING")
   };
 }

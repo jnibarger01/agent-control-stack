@@ -6,7 +6,7 @@
  * SDK and there is no second hand-maintained tool list. The root drift test
  * compares these descriptors with the manifest's jcMcpToolDescriptors().
  */
-import { JC_MANIFEST } from './manifest.generated.js';
+import { JC_MANIFEST } from "./manifest.generated.js";
 
 export interface JcToolDescriptor {
   readonly name: string;
@@ -15,5 +15,5 @@ export interface JcToolDescriptor {
 }
 
 export const JC_TOOLS: ReadonlyArray<JcToolDescriptor> = Object.freeze(
-  JC_MANIFEST.tools.map(({ name, description, inputSchema }) => Object.freeze({ name, description, inputSchema })),
+  JC_MANIFEST.tools.map(({ name, description, inputSchema }) => Object.freeze({ name, description, inputSchema }))
 );
