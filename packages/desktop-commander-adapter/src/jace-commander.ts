@@ -85,19 +85,31 @@ export function containJaceCommanderInvocation(
 ): void {
   // Arbitrary executables and the root helper are not constrained by cwd.
   // Fail closed when read access is wider than the write boundary.
-  if (containment.writeRoots !== undefined &&
-      (invocation.toolName === "start_process" || invocation.toolName === "privileged_exec")) {
-    throw new ControlStackError("jace_commander_path_not_allowed",
-      "process execution is unavailable with split read/write roots until OS confinement is implemented");
+  if (
+    containment.writeRoots !== undefined &&
+    (invocation.toolName === "start_process" || invocation.toolName === "privileged_exec")
+  ) {
+    throw new ControlStackError(
+      "jace_commander_path_not_allowed",
+      "process execution is unavailable with split read/write roots until OS confinement is implemented"
+    );
   }
   const writeTools = new Set([
-    "write_file", "create_directory", "move_file", "edit_block",
-    "git_add", "git_commit", "git_fetch", "git_push"
+    "write_file",
+    "create_directory",
+    "move_file",
+    "edit_block",
+    "git_add",
+    "git_commit",
+    "git_fetch",
+    "git_push"
   ]);
   // Even git status/diff may refresh index metadata. Keep ALL git operations in projects.
-  const active = (writeTools.has(invocation.toolName) || invocation.toolName.startsWith("git_")) && containment.writeRoots !== undefined
-    ? { allowedRoots: containment.writeRoots, deniedRoots: containment.deniedRoots }
-    : containment;
+  const active =
+    (writeTools.has(invocation.toolName) || invocation.toolName.startsWith("git_")) &&
+    containment.writeRoots !== undefined
+      ? { allowedRoots: containment.writeRoots, deniedRoots: containment.deniedRoots }
+      : containment;
   for (const name of invocation.policy.pathArguments) {
     const value = invocation.arguments[name];
     const paths = Array.isArray(value) ? value : [value];
@@ -503,6 +515,7 @@ export interface JaceCommanderExecutionAuthorization {
   readonly workItemId: string;
   readonly attemptId: string;
   readonly leaseId: string;
+  readonly leaseExpiresAt: string;
   readonly workerId: string;
   readonly planHash: string;
   readonly inputHash: string;
@@ -576,6 +589,7 @@ export function authorizeJaceCommanderExecution(
     workItemId: trustedWorkItem.id,
     attemptId: claimed.attemptId!,
     leaseId: claimed.leaseId,
+    leaseExpiresAt: lease.expiresAt,
     workerId,
     planHash: claimed.planHash!,
     inputHash: claimed.inputHash!,
@@ -654,6 +668,10 @@ export function prepareJaceCommanderCapability(
     actionHash
   });
   const issuedAt = new Date(Math.floor(now.getTime() / 1_000) * 1_000).toISOString();
+  const expiresAtMs = Math.min(Date.parse(issuedAt) + ttlMs, Date.parse(authorization.leaseExpiresAt));
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.parse(issuedAt)) {
+    throw new ControlStackError("jace_commander_lease_expired", "executor lease cannot cover the capability lifetime");
+  }
   return Object.freeze({
     version: JACE_COMMANDER_CAPABILITY_VERSION,
     issuer: "acs",
@@ -672,7 +690,7 @@ export function prepareJaceCommanderCapability(
     scopes: [...invocation.policy.scopes],
     ...(authorization.approvalId !== undefined ? { approvalId: authorization.approvalId } : {}),
     issuedAt,
-    expiresAt: new Date(Date.parse(issuedAt) + ttlMs).toISOString(),
+    expiresAt: new Date(expiresAtMs).toISOString(),
     nonce: randomBytes(32).toString("base64url")
   });
 }

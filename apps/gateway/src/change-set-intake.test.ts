@@ -2687,6 +2687,15 @@ describe("Change Set operation permits", () => {
         version: "acs.jc.v1",
         invocationHash: permit.invocationHash
       });
+      const db = new DatabaseSync(ctx.dbPath);
+      const leaseExpiry = db
+        .prepare("SELECT expires_at FROM attempt_leases WHERE lease_id = ?")
+        .get(issued.json().capability.payload.leaseId) as { expires_at: string } | undefined;
+      db.close();
+      expect(leaseExpiry).toBeDefined();
+      expect(Date.parse(issued.json().capability.payload.expiresAt)).toBeLessThanOrEqual(
+        Date.parse(leaseExpiry!.expires_at)
+      );
       const wrongLane = await ctx.app.inject({
         method: "POST",
         url: "/dc/capability/issue",
