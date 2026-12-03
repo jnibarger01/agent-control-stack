@@ -821,6 +821,25 @@ describe("POST /jc/capability/issue: filesystem tools (fs.read, ACS containment)
       workspace
     ));
 
+  it("denies Herdr orchestration outside the ACS roots before approval", () =>
+    withGateway(
+      async (ctx) => {
+        const response = await issue(ctx, "herdr_orchestrate", {
+          task: "inspect the repository",
+          agent: "pi",
+          cwd: "/etc"
+        });
+        expect(response.statusCode).toBe(403);
+        expect(response.json()).toMatchObject({
+          decision: "deny",
+          reason: "path_not_allowed",
+          code: "jace_commander_path_outside_allow_root"
+        });
+      },
+      true,
+      workspace
+    ));
+
   it("denies credential paths even inside the ACS roots", () =>
     withGateway(
       async (ctx) => {

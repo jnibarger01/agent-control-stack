@@ -146,6 +146,11 @@ describe("jc-tool-manifest", () => {
     }
   });
 
+  it("contains Herdr orchestration working directories before capability issuance", () => {
+    expect(jcToolContract("herdr_orchestrate")!.pathArguments).toEqual(["cwd"]);
+    expect(jcToolContract("herdr_prompt")!.pathArguments).toEqual([]);
+  });
+
   it("portable manifest is JSON-safe, sorted, and its hash tracks content", () => {
     const portable = jcPortableManifest();
     expect(JSON.parse(JSON.stringify(portable))).toEqual(portable);

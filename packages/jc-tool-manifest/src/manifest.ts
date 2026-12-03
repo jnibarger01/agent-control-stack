@@ -927,7 +927,7 @@ const TOOL_SURFACE: Readonly<Record<JcToolName, SurfaceRow>> = {
   herdr_terminals: surface("process", [], []),
   herdr_read: surface("process", [], []),
   herdr_prompt: surface("process", [], []),
-  herdr_orchestrate: surface("process", [], [])
+  herdr_orchestrate: surface("process", ["cwd"], [])
 };
 
 function deepFreezeJson<T>(value: T): T {
