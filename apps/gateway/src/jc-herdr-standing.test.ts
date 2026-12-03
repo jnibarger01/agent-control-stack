@@ -38,7 +38,7 @@ describe("Herdr standing grants", () => {
     expect(
       check("herdr_orchestrate", { task: "inspect", agent: "pi", cwd: "/tmp/work", parent: "owned-terminal" })
     ).toBeDefined();
-    expect(check("herdr_orchestrate", { task: "inspect", agent: "pi" })).toBeUndefined();
+    expect(() => check("herdr_orchestrate", { task: "inspect", agent: "pi" })).toThrow(/cwd must be an absolute path/);
     expect(
       check("herdr_orchestrate", {
         task: "inspect",
