@@ -73,12 +73,12 @@ jobs:
           # 2. Verify protections BEFORE trusting any classification. Missing
           #    evidence blocks the PR; it never falls through to auto-merge.
           rules="$(gh api "repos/$REPO/rules/branches/main")" || block "could not read branch rules"
-          # Required checks must be bound to a GitHub Actions app, not a name alone.
-          for ctx in check test; do
-            jq -e --arg c "$ctx" '[.[] | select(.type=="required_status_checks")
-              | .parameters.required_status_checks[]? | select(.context==$c and .integration_id != null)] | length > 0' \
-              <<<"$rules" >/dev/null || block "required check '$ctx' is not bound to an app (integration_id) on main"
-          done
+          # The check job runs build, tests, coverage, secret scanning, and image smoke.
+          # Bind it to the GitHub Actions app so another producer cannot spoof its name.
+          jq -e '[.[] | select(.type=="required_status_checks")
+            | .parameters.required_status_checks[]?
+            | select(.context=="check" and .integration_id==15368)] | length > 0' \
+            <<<"$rules" >/dev/null || block "required check 'check' is not bound to GitHub Actions (app 15368) on main"
           # GitHub Actions cannot be read by this token. The owner must attest it.
           [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] || block "Actions can-approve setting not attested (repo variable ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS)"
 
