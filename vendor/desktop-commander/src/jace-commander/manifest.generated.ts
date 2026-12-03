@@ -24,7 +24,7 @@ export interface JcManifest {
 
 export const JC_MANIFEST: JcManifest = {
   "version": "acs.jc.v1",
-  "manifestHash": "1598b7f97135678710451ddfc48230527f99cce93ee7e7b8ce34ffdb72d67597",
+  "manifestHash": "9649ab8383be6982ee78b38172e51a8ba843decc59c86f27c42c2dc0a668620d",
   "scopes": [
     "fs.read",
     "fs.write",
@@ -168,39 +168,6 @@ export const JC_MANIFEST: JcManifest = {
       ],
       "cliCommands": [
         "mkdir"
-      ]
-    },
-    {
-      "name": "delete_file",
-      "description": "Delete a file, symlink or (with recursive true) a directory tree under an allowed root. A configured root, .git metadata and symlink targets are never deleted.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "Absolute path to delete"
-          },
-          "recursive": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "path"
-        ],
-        "additionalProperties": false
-      },
-      "scopes": [
-        "fs.write"
-      ],
-      "actionKind": "jc.fs.write",
-      "risk": "medium",
-      "requiresApproval": true,
-      "group": "filesystem",
-      "pathArguments": [
-        "path"
-      ],
-      "cliCommands": [
-        "rm"
       ]
     },
     {
@@ -644,96 +611,6 @@ export const JC_MANIFEST: JcManifest = {
       ]
     },
     {
-      "name": "gui_action",
-      "description": "Perform one exact mouse or keyboard action on the explicitly configured X11 desktop. Each invocation needs an ACS-approved gui.input capability. X11 only; no shell.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "click",
-              "move",
-              "drag",
-              "type",
-              "key",
-              "scroll"
-            ]
-          },
-          "x": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 8191
-          },
-          "y": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 8191
-          },
-          "toX": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 8191
-          },
-          "toY": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 8191
-          },
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2048
-          },
-          "direction": {
-            "type": "string",
-            "enum": [
-              "up",
-              "down",
-              "left",
-              "right"
-            ]
-          },
-          "amount": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 15
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "additionalProperties": false
-      },
-      "scopes": [
-        "gui.input"
-      ],
-      "actionKind": "jc.gui.input",
-      "risk": "medium",
-      "requiresApproval": true,
-      "group": "gui",
-      "pathArguments": [],
-      "cliCommands": []
-    },
-    {
-      "name": "gui_screenshot",
-      "description": "Capture a PNG screenshot of the explicitly configured isolated X11 desktop. Available only in ACS managed mode with a signed gui.observe capability. Screenshots may contain sensitive information.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "scopes": [
-        "gui.observe"
-      ],
-      "actionKind": "jc.gui.observe",
-      "risk": "low",
-      "requiresApproval": false,
-      "group": "gui",
-      "pathArguments": [],
-      "cliCommands": []
-    },
-    {
       "name": "herdr_orchestrate",
       "description": "Start a bounded coding-agent terminal through herdr-core with a task prompt. This creates a persistent process.",
       "inputSchema": {
@@ -915,44 +792,6 @@ export const JC_MANIFEST: JcManifest = {
       "group": "process",
       "pathArguments": [],
       "cliCommands": []
-    },
-    {
-      "name": "interact_with_process",
-      "description": "Write input to the stdin (or terminal) of a running process session you started, then return the output produced within waitMs.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string",
-            "description": "Session id"
-          },
-          "input": {
-            "type": "string",
-            "description": "Text to send (include a trailing newline to submit a line), at most 64 KiB"
-          },
-          "waitMs": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 60000
-          }
-        },
-        "required": [
-          "sessionId",
-          "input"
-        ],
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.exec"
-      ],
-      "actionKind": "jc.process.exec",
-      "risk": "medium",
-      "requiresApproval": true,
-      "group": "process",
-      "pathArguments": [],
-      "cliCommands": [
-        "send"
-      ]
     },
     {
       "name": "jc_doctor",
@@ -1369,67 +1208,6 @@ export const JC_MANIFEST: JcManifest = {
       ]
     },
     {
-      "name": "run_command",
-      "description": "Run one shell command (bash by default, or another configured shell) in a contained cwd with an allowlisted environment, optionally in a pseudo-terminal. Returns output and exit code when it finishes within waitMs, otherwise a session id to stream with read_process_output. Approval binds the exact command, shell, cwd, env and timeout.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "command": {
-            "type": "string",
-            "description": "Shell command text, at most 16 KiB"
-          },
-          "cwd": {
-            "type": "string",
-            "description": "Absolute working directory"
-          },
-          "shell": {
-            "type": "string",
-            "description": "Absolute path of a configured shell (default: the first configured shell, /bin/bash)"
-          },
-          "timeoutMs": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 600000
-          },
-          "env": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Extra environment variables (names are restricted)"
-          },
-          "pty": {
-            "type": "boolean",
-            "description": "Run attached to a pseudo-terminal"
-          },
-          "waitMs": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 60000,
-            "description": "How long to wait for completion before returning (default 10000)"
-          }
-        },
-        "required": [
-          "command",
-          "cwd"
-        ],
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.exec"
-      ],
-      "actionKind": "jc.process.exec",
-      "risk": "medium",
-      "requiresApproval": true,
-      "group": "process",
-      "pathArguments": [
-        "cwd"
-      ],
-      "cliCommands": [
-        "run"
-      ]
-    },
-    {
       "name": "start_process",
       "description": "Start one executable with an argv array and a contained cwd, with an allowlisted environment. Approval binds the exact argv; shells and privilege tools are refused.",
       "inputSchema": {
@@ -1530,49 +1308,6 @@ export const JC_MANIFEST: JcManifest = {
       "cliCommands": [
         "search"
       ]
-    },
-    {
-      "name": "start_terminal_session",
-      "description": "Start an interactive shell in a pseudo-terminal in a contained cwd. Every input sent with interact_with_process is separately approved.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "cwd": {
-            "type": "string",
-            "description": "Absolute working directory"
-          },
-          "shell": {
-            "type": "string",
-            "description": "Absolute path of a configured shell"
-          },
-          "timeoutMs": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 3600000
-          },
-          "env": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "cwd"
-        ],
-        "additionalProperties": false
-      },
-      "scopes": [
-        "process.exec"
-      ],
-      "actionKind": "jc.process.exec",
-      "risk": "medium",
-      "requiresApproval": true,
-      "group": "process",
-      "pathArguments": [
-        "cwd"
-      ],
-      "cliCommands": []
     },
     {
       "name": "stop_search",

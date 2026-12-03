@@ -184,9 +184,9 @@ describe("jc-tool-manifest drift gate", () => {
   });
 
   it("both generated manifests are byte-identical to the generator output (npm run jc-contracts:generate)", () => {
-    for (const path of JC_GENERATED_MANIFEST_PATHS) {
+    for (const [index, path] of JC_GENERATED_MANIFEST_PATHS.entries()) {
       const onDisk = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-      expect(onDisk, path).toBe(renderJcGeneratedManifest());
+      expect(onDisk, path).toBe(renderJcGeneratedManifest(index === 1));
     }
     expect(JC_MANIFEST).toEqual(jcPortableManifest());
   });
