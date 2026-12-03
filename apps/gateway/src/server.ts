@@ -230,6 +230,7 @@ import { createPortfolioClientFromEnv, type PortfolioClient } from "./portfolio-
 import { verifyChangeSetResult } from "./change-set-verification.js";
 import { fileReadbackExpectationSchema } from "@agent-control-stack/verification";
 import { changeSetExecutionInput } from "./change-set-execution.js";
+import { herdrStandingGrantFor } from "./jc-herdr-standing.js";
 import { dcWorkItemActionKind, resolveChangeSetRuntimePolicy } from "./change-set-runtime-policy.js";
 import {
   type GatewayAuthOptions,
@@ -262,6 +263,7 @@ const DC_BRIDGE_WORKER_ID = "acs-dc-bridge";
 /** Dedicated worker identity of the Jace Commander managed bridge (acs.jc.v1 issuance). */
 const JC_BRIDGE_WORKER_ID = "acs-jc-bridge";
 const JC_BRIDGE_LEASE_MS = 300_000;
+const JC_HERDR_STANDING_APPROVER = "acs:herdr-standing";
 /** Result submission keeps an explicit route bodyLimit; currently matches the default. */
 const MAX_RESULT_BODY_BYTES = DEFAULT_JSON_BODY_LIMIT_BYTES;
 // Well above the socket's 16 KB high-water mark, so ordinary bursts ride
@@ -1134,6 +1136,7 @@ export function buildGateway(options: GatewayOptions = {}): FastifyInstance {
     };
     const sandboxCheck = evaluateSandboxReadyzCheck(options.sandboxReadiness);
     const health = mergeSandboxReadyzCheck(workItems.readinessHealth(), sandboxCheck);
+    const jcCatalog = jcSigningConfig ? jcIssuanceRegistry.catalogHealth(jaceCommanderToolNames()) : undefined;
     // Readiness is a reconciliation boundary: converge capacity accounting first so
     // an orphaned lease is reported as recovered rather than permanently unhealthy.
     if (fenceUnreservedBridgeLeases()) reapAdmissionPermits();
@@ -1148,17 +1151,18 @@ export function buildGateway(options: GatewayOptions = {}): FastifyInstance {
     }
     const nimbleCheck = nimbleRouting.enabled ? await probeNimbleRouting(nimbleRouting) : undefined;
     const nimbleOk = nimbleCheck === undefined || nimbleCheck.ok;
-    return reply.code(health.ok && nimbleOk ? 200 : 503).send({
+    return reply.code(health.ok && nimbleOk && (jcCatalog?.ok ?? true) ? 200 : 503).send({
       ...health,
-      ok: health.ok && nimbleOk,
+      ok: health.ok && nimbleOk && (jcCatalog?.ok ?? true),
       checks: nimbleCheck
         ? {
             ...health.checks,
+            ...(jcCatalog ? { jaceCommanderCatalog: jcCatalog } : {}),
             nimble: nimbleCheck.ok
               ? { ok: true, latencyMs: nimbleCheck.latencyMs, model: nimbleCheck.model }
               : { ok: false, code: nimbleCheck.code, latencyMs: nimbleCheck.latencyMs }
           }
-        : health.checks,
+        : { ...health.checks, ...(jcCatalog ? { jaceCommanderCatalog: jcCatalog } : {}) },
       execution: executionView
     });
   };
@@ -3664,6 +3668,42 @@ export function buildGateway(options: GatewayOptions = {}): FastifyInstance {
           });
         }
 
+        const standingGrant = herdrStandingGrantFor(
+          process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON,
+          jcActor,
+          jcSigningConfig.runtimeId,
+          invocation
+        );
+        if (workItems.hasGrantedApprovalBy(workItem.id, JC_HERDR_STANDING_APPROVER) && !standingGrant) {
+          recordJcCapabilityAudit(workerId, request.id, invocation.toolName, jcActor, "denied", workItem.id);
+          return reply
+            .code(403)
+            .send({ decision: "deny", code: "herdr_standing_grant_expired", workItemId: workItem.id });
+        }
+        if (standingGrant && mode.mode === "strict" && workItem.status !== "approved") {
+          const approved = tools.approve_work_item({
+            id: workItem.id,
+            actionHash,
+            approvedBy: JC_HERDR_STANDING_APPROVER,
+            reason: `standing Herdr grant ${standingGrant.id}`
+          });
+          if (approved.decision.decision !== "deny" && approved.workItem.status === "approved") {
+            workItem = approved.workItem;
+            workItems.recordSystemEventOnceForWorkItem({
+              name: "jace_commander.standing_grant_authorized",
+              workItemId: workItem.id,
+              body: {
+                grantId: standingGrant.id,
+                subject: jcActor,
+                tool: invocation.toolName,
+                session: standingGrant.session,
+                expiresAt: standingGrant.expiresAt
+              },
+              attributes: { "jace_commander.tool": invocation.toolName }
+            });
+          }
+        }
+
         // Set only in the admin-mode case where policy already allows every action and no
         // approval record exists (see the admin auto-authorization block below).
         let adminAuthorizedWithoutApproval = false;
@@ -3864,6 +3904,10 @@ export function buildGateway(options: GatewayOptions = {}): FastifyInstance {
           const adminApprovalWouldBeConsumed =
             workItems.hasGrantedApprovalBy(workItem.id, ACS_ADMIN_APPROVER) ||
             workItems.hasGrantedExecutionPlanApprovalBy(workItem.id, ACS_ADMIN_APPROVER);
+          const standingApprovalWouldBeConsumed = workItems.hasGrantedApprovalBy(
+            workItem.id,
+            JC_HERDR_STANDING_APPROVER
+          );
           const validateAuthority = () => {
             if (body.changeSetPermitId) {
               changeSetPermitWorkItem(
@@ -3874,6 +3918,17 @@ export function buildGateway(options: GatewayOptions = {}): FastifyInstance {
                 invocation.invocationHash,
                 bindingHash
               );
+            }
+            if (
+              standingApprovalWouldBeConsumed &&
+              !herdrStandingGrantFor(
+                process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON,
+                jcActor,
+                jcSigningConfig.runtimeId,
+                invocation
+              )
+            ) {
+              throw new ControlStackError("herdr_standing_grant_expired", "Herdr standing grant is no longer valid");
             }
             // Re-validate for ANY admin-authorized claim, not only approval-backed
             // ones. The approval-free admin branch fabricates no approval record, so
@@ -3914,7 +3969,10 @@ export function buildGateway(options: GatewayOptions = {}): FastifyInstance {
             // re-validate the mode/authority at claim time for it too, otherwise a flip
             // to strict (or ambiguous authority) during the permit window would be
             // caught for approval-backed calls but missed for approval-free ones.
-            ...(body.changeSetPermitId || adminApprovalWouldBeConsumed || adminAuthorizedWithoutApproval
+            ...(body.changeSetPermitId ||
+            adminApprovalWouldBeConsumed ||
+            adminAuthorizedWithoutApproval ||
+            standingApprovalWouldBeConsumed
               ? { validateAuthority }
               : {}),
             ...(adminApprovalWouldBeConsumed || adminAuthorizedWithoutApproval

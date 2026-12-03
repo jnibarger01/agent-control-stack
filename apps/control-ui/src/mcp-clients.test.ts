@@ -38,6 +38,7 @@ function boot(initial: Json, handlers: Record<string, (body?: Json) => { status?
   let current = initial;
   const dom = new JSDOM(renderDashboard({ workItems: [], events: [], now: new Date() }), {
     runScripts: "dangerously",
+    url: "http://localhost/",
     beforeParse(window) {
       (window as unknown as { EventSource: unknown }).EventSource = class {
         addEventListener(name: string, listener: (event: { data: string; type: string }) => void) {

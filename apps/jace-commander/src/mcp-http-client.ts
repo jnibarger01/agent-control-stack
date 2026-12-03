@@ -67,6 +67,7 @@ export class McpTransportError extends Error {
  * start_process, privileged_exec, mission submit, ...
  */
 const IDEMPOTENT_METHODS = new Set(['initialize', 'notifications/initialized', 'tools/list']);
+const MAX_TOOLS_LIST_PAGES = 100;
 
 /**
  * Connect-phase error codes: the TCP connection (or DNS lookup) failed, so no
@@ -369,16 +370,52 @@ export class McpHttpClient {
 
   async listTools(): Promise<Array<Record<string, unknown>>> {
     await this.initialize();
-    const initial = await this.postWithRetry({ jsonrpc: '2.0', id: this.nextId++, method: 'tools/list', params: {} });
-    let { status, body } = initial;
-    const { sentSession } = initial;
-    if (status === 404 && sentSession) {
-      await this.reinitialize();
-      ({ status, body } = await this.postWithRetry({ jsonrpc: '2.0', id: this.nextId++, method: 'tools/list', params: {} }));
+    const tools: Array<Record<string, unknown>> = [];
+    const cursors = new Set<string>();
+    const invalidList = (message: string) => new McpTransportError(
+      'invalid tools/list response',
+      outcome('managed_authorization_unavailable', { code: 'invalid_tools_list', message, retryable: false }),
+    );
+    let cursor: string | undefined;
+    let pagesRead = 0;
+    let restarted = false;
+    while (pagesRead < MAX_TOOLS_LIST_PAGES) {
+      const initial = await this.postWithRetry({
+        jsonrpc: '2.0',
+        id: this.nextId++,
+        method: 'tools/list',
+        params: cursor === undefined ? {} : { cursor },
+      });
+      const { status, body, sentSession } = initial;
+      if (status === 404 && sentSession) {
+        if (restarted) throw this.refusal(status, body, 'tools/list');
+        await this.reinitialize();
+        restarted = true;
+        tools.length = 0;
+        cursors.clear();
+        cursor = undefined;
+        pagesRead = 0;
+        continue;
+      }
+      if (status !== 200 || !body) throw this.refusal(status, body, 'tools/list');
+      if ('error' in body) throw new McpTransportError('tools/list failed', classifyJsonRpcError(body.error as Record<string, unknown>));
+      const result = body.result;
+      if (!result || typeof result !== 'object' || Array.isArray(result)) throw invalidList('tools/list returned an invalid result object');
+      const resultObject = result as Record<string, unknown>;
+      const pageTools = resultObject.tools;
+      if (!Array.isArray(pageTools) || pageTools.some((tool) => !tool || typeof tool !== 'object' || Array.isArray(tool))) {
+        throw invalidList('tools/list returned an invalid tools array');
+      }
+      tools.push(...(pageTools as Array<Record<string, unknown>>));
+      const nextCursor = resultObject.nextCursor;
+      if (nextCursor === undefined || nextCursor === null) return tools;
+      if (typeof nextCursor !== 'string') throw invalidList('tools/list returned an invalid pagination cursor');
+      if (cursors.has(nextCursor)) throw invalidList('tools/list repeated a pagination cursor');
+      cursors.add(nextCursor);
+      cursor = nextCursor;
+      pagesRead += 1;
     }
-    if (status !== 200 || !body) throw this.refusal(status, body);
-    if ('error' in body) throw new McpTransportError('tools/list failed', classifyJsonRpcError(body.error as Record<string, unknown>));
-    return ((body.result as { tools?: Array<Record<string, unknown>> } | undefined)?.tools) ?? [];
+    throw invalidList(`tools/list exceeded the ${MAX_TOOLS_LIST_PAGES}-page limit`);
   }
 
   /** Calls one tool and classifies the outcome. Never throws for a refusal. */

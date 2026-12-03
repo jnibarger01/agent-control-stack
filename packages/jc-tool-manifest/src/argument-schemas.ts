@@ -1,5 +1,6 @@
 import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
+import { jcHerdrArgumentsIssue, type JcHerdrToolName } from "./herdr-arguments.js";
 
 /**
  * Strict per-tool argument schemas for the Jace Commander (`acs.jc.v1`) tool
@@ -32,6 +33,20 @@ const ENV_MAP = z
       .refine((value) => !value.includes("\0"), "env values must not contain NUL")
   )
   .refine((value) => Object.keys(value).length <= 32, "at most 32 environment variables");
+function herdrSchema(name: JcHerdrToolName): z.ZodType<Record<string, unknown>> {
+  // Same rules the runtimes run (herdr-arguments.ts), reported with the field
+  // that broke them so ACS rejects with a usable message.
+  return z.custom<Record<string, unknown>>().superRefine((value, ctx) => {
+    const found = jcHerdrArgumentsIssue(name, value);
+    if (!found) return;
+    if (found.unknownKeys) {
+      // Same issue shape z.strictObject reports, so unknown keys read as rejected, never stripped.
+      ctx.addIssue({ code: "unrecognized_keys", keys: found.unknownKeys, input: value, message: found.message });
+    } else {
+      ctx.addIssue({ code: "custom", path: found.path ? [found.path] : [], message: found.message });
+    }
+  });
+}
 const WAIT_MS = z.number().int().min(0).max(60_000);
 const NORMALIZED_ABSOLUTE = ABSOLUTE.refine(
   (value) => normalize(value) === value,
@@ -103,7 +118,12 @@ export const JC_TOOL_NAMES = Object.freeze([
   "git_push",
   "jc_doctor",
   "ping",
-  "get_config"
+  "get_config",
+  "herdr_status",
+  "herdr_terminals",
+  "herdr_read",
+  "herdr_prompt",
+  "herdr_orchestrate"
 ] as const);
 export type JcToolName = (typeof JC_TOOL_NAMES)[number];
 
@@ -297,5 +317,12 @@ export const JC_TOOL_ARGUMENT_SCHEMAS: Readonly<Record<JcToolName, z.ZodType>> =
   }),
   jc_doctor: z.strictObject({}),
   ping: z.strictObject({}),
-  get_config: z.strictObject({})
+  get_config: z.strictObject({}),
+  // Herdr rules live in one dependency-free file that both JC runtimes embed
+  // byte-for-byte (scripts/jc-tool-manifest.ts); these schemas only wrap it.
+  herdr_status: herdrSchema("herdr_status"),
+  herdr_terminals: herdrSchema("herdr_terminals"),
+  herdr_read: herdrSchema("herdr_read"),
+  herdr_prompt: herdrSchema("herdr_prompt"),
+  herdr_orchestrate: herdrSchema("herdr_orchestrate")
 });

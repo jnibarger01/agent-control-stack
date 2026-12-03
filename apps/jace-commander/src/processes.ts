@@ -217,7 +217,7 @@ export function createProcessRegistry(options: { shells?: readonly string[] } = 
     async kill(args,owner='stdio') {
       const s=[...sessions.values()].find((s)=>s.owner===owner && (s.sessionId===args.sessionId || (typeof args.pid==='number' && s.pid===args.pid)));
       if (!s) throw new IntegrationError('not_found','managed process not found');
-      if (s.done) return {sessionId:s.sessionId,pid:s.pid,alreadyExited:true};
+      if (s.done) return {sessionId:s.sessionId,pid:s.pid,alreadyExited:true,exited:true,exitSignal:s.signal};
       terminate(s);
       // Return once the whole sandbox/process group is gone (SIGTERM, SIGKILL at
       // the grace deadline), so a caller never observes a "killed" process running.

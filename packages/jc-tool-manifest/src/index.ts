@@ -1,3 +1,13 @@
+export {
+  JC_HERDR_AGENTS,
+  JC_HERDR_LIMITS,
+  JC_HERDR_TOOL_NAMES,
+  isJcHerdrToolName,
+  jcHerdrArgumentsIssue,
+  validateJcHerdrArguments,
+  type JcHerdrArgumentIssue,
+  type JcHerdrToolName
+} from "./herdr-arguments.js";
 export { JC_FS_LIMITS, JC_TOOL_ARGUMENT_SCHEMAS, JC_TOOL_NAMES, type JcToolName } from "./argument-schemas.js";
 export {
   JC_ACTION_KINDS,

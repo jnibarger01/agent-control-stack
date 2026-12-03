@@ -31,6 +31,7 @@ import {
   JC_CLASS_DECISION_VALUES,
   JC_DEFAULT_CLASS_DECISIONS,
   createAuthorizerResolver,
+  jcRequiresAcsCapability,
   validateAuthorizerTable,
   type JcAuthorizerTable,
   type JcClassDecision,
@@ -104,11 +105,16 @@ export function builtinDefaultPolicy(): JcEffectivePolicy {
   };
 }
 
-/** `acs` is optional; a provider whose tools are routed to ACS authorizers needs ACS (required); the rest are off. */
+/**
+ * `acs` is optional; a provider whose tools an operator routed to ACS authorizers needs ACS (required); the rest are off.
+ * Capability-only tools (Herdr) are routed to ACS by contract, not by the operator, and their capabilities verify
+ * offline, so they never make their provider depend on a reachable ACS.
+ */
 export function defaultAcsModes(table: JcAuthorizerTable | undefined): Readonly<Record<JcProviderId, JcAcsMode>> {
   const routed = new Set<JcProviderId>();
   if (table) {
     for (const route of createAuthorizerResolver('local', table).routes()) {
+      if (jcRequiresAcsCapability(route.tool)) continue;
       if (route.authorizer === 'acs-capability' || route.authorizer === 'admin-delegated') routed.add(route.provider);
     }
   }
@@ -303,7 +309,10 @@ function applySystem(doc: ParsedDocument): JcEffectivePolicy {
   for (const [id, mode] of Object.entries(doc.acs?.providers ?? {})) acsModes[id as JcProviderId] = mode;
   // A provider with ACS switched off cannot also be authorized by ACS.
   for (const route of createAuthorizerResolver('local', table ?? validateAuthorizerTable({ default: 'local' })).routes()) {
-    if ((route.authorizer === 'acs-capability' || route.authorizer === 'admin-delegated') && acsModes[route.provider] === 'off') {
+    // Herdr routes are capability-only by contract, not by operator choice;
+    // an `off` acs mode cannot switch off the contract's own requirement.
+    if (!jcRequiresAcsCapability(route.tool) &&
+        (route.authorizer === 'acs-capability' || route.authorizer === 'admin-delegated') && acsModes[route.provider] === 'off') {
       throw new PolicyError(`${route.tool} is routed to ${route.authorizer} but acs is off for ${route.provider}`);
     }
   }

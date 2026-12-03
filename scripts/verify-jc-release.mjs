@@ -53,7 +53,7 @@ const base = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'jc-release-verify
 // executor lease from <prefix>/releases/<id> with a RELEASE.json commit.
 const stage = path.join(base, 'releases', `${version}-${commit.slice(0, 12)}`);
 fs.mkdirSync(stage, { recursive: true });
-for (const entry of ['package.json', 'dist', 'deploy', 'docs', 'verify', 'test', 'README.md']) {
+for (const entry of ['package.json', 'dist', 'deploy', 'docs', 'scripts', 'verify', 'test', 'README.md']) {
   if (fs.existsSync(path.join(app, entry))) fs.cpSync(path.join(app, entry), path.join(stage, entry), { recursive: true });
 }
 fs.rmSync(path.join(stage, 'dist', '.tsbuildinfo'), { force: true });

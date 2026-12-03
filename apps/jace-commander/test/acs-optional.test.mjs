@@ -52,6 +52,13 @@ await test('acs modes: defaults are derived, explicit values validate, off confl
   assert.equal(routed.effective.acsModes['jc.git'], 'required', 'a provider routed to ACS defaults to required');
   assert.notEqual(routed.hash, plain.hash);
 
+  // Herdr tools are capability-only by contract and verify offline: they must not make
+  // jc.process depend on a reachable ACS when the operator routed nothing there.
+  writePolicy({ authorizers: { default: 'local' } });
+  assert.equal(loadPolicy().effective.acsModes['jc.process'], 'off', 'capability-only herdr routes do not make jc.process required');
+  writePolicy({ authorizers: { default: 'local', providers: { 'jc.process': 'acs-capability' } } });
+  assert.equal(loadPolicy().effective.acsModes['jc.process'], 'required', 'an operator route to ACS still makes jc.process required');
+
   writePolicy({ authorizers: { default: 'local', providers: { 'jc.git': 'acs-capability' } }, acs: { providers: { 'jc.git': 'optional' } } });
   assert.equal(loadPolicy().effective.acsModes['jc.git'], 'optional');
 

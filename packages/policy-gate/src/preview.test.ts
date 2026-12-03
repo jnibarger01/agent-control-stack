@@ -82,6 +82,22 @@ const statusForOutcome = {
 } as const;
 
 describe("previewWorkItemPolicy", () => {
+  it("exposes a dry-run policy.evaluate tool without persisting work or audit events", () => {
+    const store = openStore();
+    try {
+      const tools = createWorkItemTools(store, createPolicyEngine());
+      const draft = drafts[1]!.input;
+      const result = tools["policy.evaluate"]({ ...draft, dry_run: true });
+      expect(result.outcome).toBe("needs_approval");
+      expect(store.list()).toEqual([]);
+      expect(store.readEvents({ limit: 500 })).toEqual([]);
+      expect(() => tools["policy.evaluate"]({ ...draft, dry_run: false })).toThrow();
+      expect(() => tools["policy.evaluate"]({ ...draft, dry_run: true, extra: true })).toThrow();
+    } finally {
+      store.close();
+    }
+  });
+
   it("covers every outcome across the fixture drafts", () => {
     const outcomes = new Set(drafts.map(({ input }) => previewWorkItemPolicy(createPolicyEngine(), input).outcome));
     expect([...outcomes].sort()).toEqual(["auto_admitted", "blocked", "needs_approval", "rejected"]);

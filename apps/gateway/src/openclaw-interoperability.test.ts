@@ -297,7 +297,7 @@ describe("installed OpenClaw interoperability", () => {
                 model: { primary: "fixture/fixture-model" },
                 skipBootstrap: true
               },
-              list: [{ id: "main", default: true, workspace: allowed, model: "fixture/fixture-model" }]
+              entries: { main: { workspace: allowed, model: "fixture/fixture-model" } }
             },
             models: {
               mode: "merge",

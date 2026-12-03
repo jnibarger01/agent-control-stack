@@ -24,7 +24,7 @@ export interface JcManifest {
 
 export const JC_MANIFEST: JcManifest = {
   "version": "acs.jc.v1",
-  "manifestHash": "49863090b690af103b212bd89b56230eea38f61aa2a491adfef6eb709a2fc11f",
+  "manifestHash": "695e295f714424764fe0c31826b518c45ff1a99b422ac9b73dd197712b84e6ed",
   "scopes": [
     "fs.read",
     "fs.write",
@@ -35,7 +35,9 @@ export const JC_MANIFEST: JcManifest = {
     "process.privileged",
     "git.read",
     "git.write",
-    "git.network"
+    "git.network",
+    "gui.observe",
+    "gui.input"
   ],
   "tools": [
     {
@@ -609,6 +611,190 @@ export const JC_MANIFEST: JcManifest = {
       ]
     },
     {
+      "name": "herdr_orchestrate",
+      "description": "Start a bounded coding-agent terminal through herdr-core with a task prompt. This creates a persistent process.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Task prompt handed to the agent"
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex",
+              "gemini",
+              "opencode",
+              "hermes",
+              "pi"
+            ],
+            "description": "Allowlisted coding agent"
+          },
+          "model": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$",
+            "description": "Model id passed to the selected agent as --model"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "description": "Unique live terminal name"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Absolute working directory"
+          },
+          "parent": {
+            "type": "string",
+            "description": "Parent terminal address"
+          },
+          "noParent": {
+            "type": "boolean",
+            "description": "Start without a parent terminal"
+          },
+          "outliveParent": {
+            "type": "boolean",
+            "description": "Keep running after the parent exits"
+          }
+        },
+        "required": [
+          "task",
+          "cwd"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [
+        "cwd"
+      ],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_prompt",
+      "description": "Send a prompt to one herdr-core agent terminal and press Enter; optionally wait for that turn. This mutates a live session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal address or machine/terminal address"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Prompt text pasted to the terminal"
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Wait for the turn this prompt starts"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 600000,
+            "description": "Wait timeout in milliseconds"
+          }
+        },
+        "required": [
+          "terminal",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.exec"
+      ],
+      "actionKind": "jc.process.exec",
+      "risk": "medium",
+      "requiresApproval": true,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_read",
+      "description": "Read bounded screen and history output from one herdr-core terminal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "string",
+            "description": "Terminal address or machine/terminal address"
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000,
+            "default": 100
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.read"
+      ],
+      "actionKind": "jc.process.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_status",
+      "description": "Report herdr-core reachability, version, and live terminal count.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.read"
+      ],
+      "actionKind": "jc.process.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
+      "name": "herdr_terminals",
+      "description": "List live herdr-core terminals, optionally including all terminals.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "scopes": [
+        "process.read"
+      ],
+      "actionKind": "jc.process.read",
+      "risk": "low",
+      "requiresApproval": false,
+      "group": "process",
+      "pathArguments": [],
+      "cliCommands": []
+    },
+    {
       "name": "jc_doctor",
       "description": "Diagnose the serving JC process: manifest vs live handlers, capability verification, filesystem roots, served code path (bridge), ACS reachability, git/process/privileged backends, and release identity. No secrets.",
       "inputSchema": {
@@ -975,7 +1161,7 @@ export const JC_MANIFEST: JcManifest = {
     },
     {
       "name": "read_process_output",
-      "description": "Read buffered stdout and stderr for a process this server started.",
+      "description": "Read stdout and stderr of a process session you started, from absolute offsets (stream by passing back nextStdoutOffset/nextStderrOffset), optionally waiting for new output.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -985,7 +1171,24 @@ export const JC_MANIFEST: JcManifest = {
           },
           "offset": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Legacy: one offset applied to both streams"
+          },
+          "stdoutOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Absolute stdout byte offset to read from (streaming cursor)"
+          },
+          "stderrOffset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Absolute stderr byte offset to read from (streaming cursor)"
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000,
+            "description": "Long-poll: wait up to this long for new output or exit"
           }
         },
         "required": [
@@ -1210,7 +1413,7 @@ export const JC_MANIFEST: JcManifest = {
     },
     {
       "name": "write_file",
-      "description": "Write a UTF-8 file under an allowed root. Existing files are replaced only when overwrite is true. Symlinks are refused.",
+      "description": "Write a file under an allowed root (UTF-8 text, or binary with encoding base64). Existing files are replaced only when overwrite is true. Symlinks are refused.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1220,10 +1423,18 @@ export const JC_MANIFEST: JcManifest = {
           },
           "content": {
             "type": "string",
-            "description": "File contents, at most 256 KiB"
+            "description": "File contents, at most 256 KiB (base64 text when encoding is base64)"
           },
           "overwrite": {
             "type": "boolean"
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "description": "Content encoding (default utf8)"
           }
         },
         "required": [
