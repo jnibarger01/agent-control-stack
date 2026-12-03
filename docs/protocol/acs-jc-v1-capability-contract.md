@@ -66,6 +66,42 @@ A path outside the roots gets 403 `{decision:"deny", reason:"path_not_allowed"}`
 Jace Commander re-checks the realpath against its own roots after it verifies
 the capability.
 
+**Herdr standing authorization.** A workstation operator may configure
+`ACS_JC_HERDR_STANDING_GRANTS_JSON` on the ACS service. Each grant is scoped to
+the authenticated requester subject, one JC runtime, Herdr's `default` session,
+specific terminal and agent IDs, exact working directories, and an expiry no
+later than seven days after issuance. It applies only to `herdr_prompt` and
+`herdr_orchestrate`; all other JC tools retain their usual approval policy.
+The configuration file and service environment must remain owner-only. For
+example (replace the placeholders with the current owner, runtime, terminal,
+and contained workspace path):
+
+```json
+[
+  {
+    "id": "dev-session",
+    "subject": "owner-subject",
+    "runtimeId": "jc-runtime",
+    "session": "default",
+    "issuedAt": "2026-12-02T12:00:00.000Z",
+    "expiresAt": "2026-12-03T12:00:00.000Z",
+    "tools": ["herdr_prompt", "herdr_orchestrate"],
+    "terminals": ["owned-parent-terminal"],
+    "agents": ["pi"],
+    "cwds": ["/home/owner/projects/workspace"]
+  }
+]
+```
+
+Prompt calls must name a listed terminal. Orchestration must name a listed
+agent, exact `cwd`, and a listed `parent`; `noParent` and `outliveParent` are
+excluded from standing authorization. ACS still checks `cwd` against its
+configured containment roots. A matching call receives an ordinary
+lease-bound execution-plan approval attributed to `acs:herdr-standing`, with a
+grant-use audit event. ACS rechecks the grant at claim time. Removing or
+expiring the grant stops subsequent standing authorization; unlisted calls
+continue to require explicit approval.
+
 Interop vectors (the ACS and desktop-commander tests both pin these):
 
 - `invocationHash("privileged_exec", {argv:["/usr/bin/apt-get","update"],timeoutMs:120000})`
