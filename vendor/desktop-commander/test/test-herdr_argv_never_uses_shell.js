@@ -117,11 +117,11 @@ try {
   const orchestrate = await handlers.orchestrate({ task: 'review the diff', agent: 'codex', name: 'jc-review', cwd: tmp, noParent: true, outliveParent: true });
   assert.equal(orchestrate.ok, true);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--name','jc-review','--cwd',tmp,'--no-parent','--outlive-parent','--','codex','review the diff']);
-  const orchestrateModel = await handlers.orchestrate({ task: 'refactor', agent: 'pi', model: 'openai/gpt-5' });
+  const orchestrateModel = await handlers.orchestrate({ task: 'refactor', agent: 'pi', model: 'openai/gpt-5', cwd: tmp });
   assert.equal(orchestrateModel.ok, true);
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--model','openai/gpt-5','--','pi','refactor']);
-  assert.equal((await handlers.orchestrate({ task: '--help', agent: 'pi' })).ok, true);
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--','pi','--help']);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--cwd',tmp,'--model','openai/gpt-5','--','pi','refactor']);
+  assert.equal((await handlers.orchestrate({ task: '--help', agent: 'pi', cwd: tmp })).ok, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--cwd',tmp,'--','pi','--help']);
   const inside = path.join(tmp, 'inside');
   const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'jc-herdr-outside-'));
   const selected = path.join(tmp, 'selected');
@@ -139,6 +139,7 @@ try {
   const badModel = await handlers.orchestrate({ task: 'refactor', agent: 'pi', model: 'bad model' });
   assert.equal(badModel.ok, false);
   assert.equal(badModel.error.kind, 'invalid_argument');
+  assert.equal((await handlers.orchestrate({ task: 'review', agent: 'pi' })).error?.kind, 'invalid_argument', 'orchestration must bind cwd');
 
   let orchestrationSpawned = false;
   const guarded = createHerdrHandlers({ env: envFor(), onSpawn: () => { orchestrationSpawned = true; } });

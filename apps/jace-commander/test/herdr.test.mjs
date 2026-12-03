@@ -60,7 +60,8 @@ try {
   await fakeHc('{"terminals":[]}');
   const handlers = createHerdrHandlers({
     env: envFor({ XDG_CONFIG_HOME: tmp, HC_AUTH: 'a', HC_CREDENTIALS: 'c', HC_SCOPE: 's', HC_TERMINAL_ID: 't', HC_TOKEN: 'x', SECRET: 'y' }),
-    workload: workload()
+    workload: workload(),
+    fsPolicy: { roots: [tmp], deniedRoots: [] }
   });
   const listed = await handlers.terminals({});
   assert.equal(listed.ok, true, JSON.stringify(listed));
@@ -163,8 +164,8 @@ try {
   assert.deepEqual(await readJson('argv.json'), ['send', '--json', '--wait', '--timeout', String(HERDR_DEFAULT_PROMPT_WAIT_MS / 1000), '--', 't1', 'go']);
   assert.equal((await handlers.prompt({ terminal: 't1', text: '--help' })).ok, true);
   assert.deepEqual(await readJson('argv.json'), ['send', '--json', '--', 't1', '--help']);
-  assert.equal((await handlers.orchestrate({ task: '--help', agent: 'pi' })).ok, true);
-  assert.deepEqual(await readJson('argv.json'), ['run', '--bg', '--json', '--', 'pi', '--help']);
+  assert.equal((await handlers.orchestrate({ task: '--help', agent: 'pi', cwd: tmp })).ok, true);
+  assert.deepEqual(await readJson('argv.json'), ['run', '--bg', '--json', '--cwd', tmp, '--', 'pi', '--help']);
   assert.deepEqual(promptArgs, { terminal: 't1', text: 'go', wait: true }, 'signed arguments are never mutated');
   await fakeHc('{"sent":true}', { delay: 600 });
   const shortDefault = createHerdrHandlers({ env: envFor(), workload: workload(), timeoutMs: 200 });
@@ -182,6 +183,7 @@ try {
   await assert.rejects(fs.access(record('argv.json')));
   assert.equal(validateJcHerdrArguments('herdr_read', { terminal: 't1', lines: 2000 })?.terminal, 't1');
   assert.equal(validateJcHerdrArguments('herdr_read', { terminal: 't1', lines: 2001 }), undefined);
+  assert.equal(validateJcHerdrArguments('herdr_orchestrate', { task: 'review', agent: 'pi' }), undefined, 'orchestration must bind a cwd');
   assert.equal(validateJcHerdrArguments('jc_status', {}), undefined);
 
   // A cwd approved earlier can be swapped before dispatch. Resolve it again

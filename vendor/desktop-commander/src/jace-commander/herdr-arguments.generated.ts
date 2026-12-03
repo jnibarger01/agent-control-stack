@@ -159,12 +159,11 @@ export function jcHerdrArgumentsIssue(name: string, args: unknown): JcHerdrArgum
         (args.name === undefined || (typeof args.name === "string" && NAME.test(args.name))
           ? undefined
           : issue("name", "must be a lowercase herdr agent name")) ??
-        (args.cwd === undefined ||
         (typeof args.cwd === "string" &&
           args.cwd.length >= 1 &&
           args.cwd.length <= JC_HERDR_LIMITS.cwdMaxLength &&
           args.cwd.startsWith("/") &&
-          !args.cwd.includes("\0"))
+          !args.cwd.includes("\0")
           ? undefined
           : issue("cwd", `must be an absolute path of at most ${JC_HERDR_LIMITS.cwdMaxLength} characters with no NUL`)) ??
         checkTerminal(args, "parent", true) ??

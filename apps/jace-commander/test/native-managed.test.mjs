@@ -35,7 +35,7 @@ const code=(r)=>r.structuredContent?.error?.code;
 const ok=(r)=>assert.equal(r.isError,undefined,JSON.stringify(r));
 try {
  for (const name of ['herdr_status','herdr_terminals','herdr_read','herdr_prompt','herdr_orchestrate']) {
-  const args=name==='herdr_read'?{terminal:'t1'}:name==='herdr_prompt'?{terminal:'t1',text:'test'}:name==='herdr_orchestrate'?{task:'test'}:{};
+  const args=name==='herdr_read'?{terminal:'t1'}:name==='herdr_prompt'?{terminal:'t1',text:'test'}:name==='herdr_orchestrate'?{task:'test',cwd:root}:{};
   assert.equal(code(await call(name,args,'bob')),'JC_HERDR_OWNER_DENIED',name);
   const missing=request(name,args);delete missing._meta.gateway;
   assert.equal(code(await client.callTool(missing)),'JC_PRINCIPAL_REQUIRED',name);

@@ -856,7 +856,7 @@ const TOOL_ROWS: Readonly<Record<JcToolName, ToolRow>> = {
         noParent: { type: "boolean", description: "Start without a parent terminal" },
         outliveParent: { type: "boolean", description: "Keep running after the parent exits" }
       },
-      required: ["task"],
+      required: ["task", "cwd"],
       additionalProperties: false
     },
     ["process.exec"],

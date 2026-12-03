@@ -222,10 +222,11 @@ describe("jc-tool-manifest drift gate", () => {
       ["herdr_prompt", { terminal: "t1", text: "x".repeat(8001) }],
       ["herdr_prompt", { terminal: "t1", text: "" }],
       ["herdr_orchestrate", { task: "review", agent: "codex", model: "openai/gpt-5", name: "jc-1", cwd: "/w" }],
+      ["herdr_orchestrate", { task: "review", agent: "pi" }],
       ["herdr_orchestrate", { task: "review", agent: "bash" }],
       ["herdr_orchestrate", { task: "review", cwd: "relative" }],
       ["herdr_orchestrate", { task: "review", parent: "t1", noParent: true }],
-      ["herdr_orchestrate", { task: "review", parent: "t1", noParent: false, outliveParent: true }],
+      ["herdr_orchestrate", { task: "review", cwd: "/w", parent: "t1", noParent: false, outliveParent: true }],
       ["herdr_orchestrate", { task: "review", name: "Upper" }],
       ["herdr_read", null],
       ["herdr_read", ["t1"]]
@@ -421,7 +422,7 @@ describe("jc-tool-manifest drift gate", () => {
         expect(() => v.verify("herdr_prompt", { ...promptArgs, wait: true }, capability)).toThrow(
           /JC_CAPABILITY_ARGUMENTS_MISMATCH/
         );
-        const orchestrateArgs = { task: "review the diff", agent: "pi" as const, model: "openai/gpt-5" };
+        const orchestrateArgs = { task: "review the diff", agent: "pi" as const, model: "openai/gpt-5", cwd: "/tmp/work" };
         const orchestrateCapability = mint(privateKey, "herdr_orchestrate", orchestrateArgs);
         expect(() =>
           mint(privateKey, "herdr_orchestrate", { ...orchestrateArgs, parent: "t1", noParent: true })

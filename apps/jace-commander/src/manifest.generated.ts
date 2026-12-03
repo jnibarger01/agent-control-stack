@@ -24,7 +24,7 @@ export interface JcManifest {
 
 export const JC_MANIFEST: JcManifest = {
   "version": "acs.jc.v1",
-  "manifestHash": "1598b7f97135678710451ddfc48230527f99cce93ee7e7b8ce34ffdb72d67597",
+  "manifestHash": "585e46ee79393452b228227bfbcb2815a3ef6da257637f917bb513b1dd360ebe",
   "scopes": [
     "fs.read",
     "fs.write",
@@ -785,7 +785,8 @@ export const JC_MANIFEST: JcManifest = {
           }
         },
         "required": [
-          "task"
+          "task",
+          "cwd"
         ],
         "additionalProperties": false
       },
