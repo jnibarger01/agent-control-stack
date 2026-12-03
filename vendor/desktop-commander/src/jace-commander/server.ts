@@ -453,7 +453,7 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
   // MCP clients and the jace-commander CLI (itself an MCP client of /jc/mcp).
   const search = createSearchRegistry();
   const processes = createProcessRegistry();
-  const herdr = createHerdrHandlers();
+  const herdr = createHerdrHandlers({ fsPolicy });
   /**
    * ACS-backed tools (the `acs` provider) in the local preset: `off` refuses without touching the
    * network; `required` fails fast when ACS is down; either way an unreachable ACS becomes the

@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { JC_HERDR_AGENTS, validateJcHerdrArguments } from './herdr-arguments.generated.js';
 import { IntegrationError } from './integrations.js';
+import { containJcPath, type JcFsPolicy } from './filesystem.js';
 import { assertSandboxReady, sandboxArgv, type SandboxPolicy } from './sandbox.js';
 
 const MAX_OUTPUT_BYTES = 256 * 1024;
@@ -47,6 +48,8 @@ export interface HerdrOptions {
   workload?: HerdrWorkload;
   /** Overridable for tests; defaults to process.getuid(). */
   uid?: number;
+  /** Recheck a requested working directory immediately before hc dispatch. */
+  fsPolicy?: JcFsPolicy;
 }
 
 type Result =
@@ -216,7 +219,13 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
   const invoke = async (name: string, args: unknown, plan: (value: Record<string, unknown>) => Plan, allowText = false): Promise<Result> => {
     const checked = validateJcHerdrArguments(name, args);
     if (!checked) return { ok: false, error: { kind: 'invalid_argument', message: 'invalid herdr tool arguments' } };
-    const planned = plan(checked);
+    let planned: Plan;
+    try {
+      planned = plan(checked);
+    } catch (error) {
+      if (error instanceof IntegrationError) return { ok: false, error: { kind: error.code, message: error.message } };
+      throw error;
+    }
     const result = await run(planned.argv, { timeoutMs: planned.timeoutMs });
     if (!('output' in result)) return result;
     const parsed = parseJson(result.output);
@@ -285,7 +294,10 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
         const agent = typeof value.agent === 'string' && AGENTS.has(value.agent) ? value.agent : 'claude';
         const argv = ['run', '--bg', '--json'];
         if (typeof value.name === 'string') argv.push('--name', value.name);
-        if (typeof value.cwd === 'string') argv.push('--cwd', value.cwd);
+        if (typeof value.cwd === 'string') {
+          if (!options.fsPolicy) throw new IntegrationError('fs_roots_unconfigured', 'Herdr working directories require configured filesystem roots');
+          argv.push('--cwd', containJcPath(value.cwd, options.fsPolicy));
+        }
         if (value.noParent === true) argv.push('--no-parent');
         else if (typeof value.parent === 'string') argv.push('--parent', value.parent);
         if (value.outliveParent === true) argv.push('--outlive-parent');

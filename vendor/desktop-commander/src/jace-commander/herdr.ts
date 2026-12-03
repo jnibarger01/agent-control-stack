@@ -19,6 +19,8 @@ import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { JC_HERDR_AGENTS, validateJcHerdrArguments } from './herdr-arguments.generated.js';
+import { containJcPath, type JcFsPolicy } from './filesystem.js';
+import { IntegrationError } from './integrations.js';
 
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -32,7 +34,7 @@ const MAX_PATH = 4096;
 const FORWARDED_ENV = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME'] as const;
 const AGENTS: ReadonlySet<string> = new Set<string>(JC_HERDR_AGENTS);
 
-type HerdrErrorKind = 'invalid_argument' | 'invalid_config' | 'hc_missing' | 'core_unreachable' | 'not_found' | 'needs_target' | 'timeout' | 'hc_failed' | 'invalid_output';
+type HerdrErrorKind = 'invalid_argument' | 'invalid_config' | 'hc_missing' | 'core_unreachable' | 'not_found' | 'needs_target' | 'timeout' | 'hc_failed' | 'invalid_output' | 'fs_roots_unconfigured' | 'path_not_allowed' | 'path_denied' | 'permission_denied' | 'read_failed';
 type HerdrResult = { ok: true; result?: unknown; reachable?: boolean; version?: string; terminalCount?: number | null; truncated?: boolean } | { ok: false; error: { kind: HerdrErrorKind; message: string } };
 
 export interface HerdrHandlerOptions {
@@ -43,6 +45,7 @@ export interface HerdrHandlerOptions {
   spawn?: typeof nodeSpawn;
   /** Overridable for tests; defaults to process.getuid(). */
   uid?: number;
+  fsPolicy?: JcFsPolicy;
 }
 
 function absolutePath(value: string | undefined): string | undefined {
@@ -186,7 +189,13 @@ export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
   const invoke = async (name: string, args: unknown, plan: (value: Record<string, unknown>) => Plan, allowText = false): Promise<HerdrResult> => {
     const checked = validateJcHerdrArguments(name, args);
     if (!checked) return { ok: false, error: { kind: 'invalid_argument', message: 'invalid herdr tool arguments' } };
-    const planned = plan(checked);
+    let planned: Plan;
+    try {
+      planned = plan(checked);
+    } catch (error) {
+      if (error instanceof IntegrationError) return { ok: false, error: { kind: error.code as HerdrErrorKind, message: error.message } };
+      throw error;
+    }
     const result = await run(planned.argv, { timeoutMs: planned.timeoutMs });
     if (!('output' in result)) return result;
     const parsed = parseJson(result.output);
@@ -229,13 +238,14 @@ export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
       'herdr_prompt',
       args,
       (value) => {
-        const argv = ['send', String(value.terminal), String(value.text), '--json'];
-        if (value.wait !== true) return { argv };
+        const argv = ['send', '--json'];
+        if (value.wait !== true) return { argv: [...argv, '--', String(value.terminal), String(value.text)] };
         // A waiting prompt always passes hc an explicit --timeout, and the outer
         // kill allows that wait plus a grace period, so a long turn is never cut
         // off early (which would invite a duplicate resend).
         const waitMs = typeof value.timeoutMs === 'number' ? value.timeoutMs : HERDR_DEFAULT_PROMPT_WAIT_MS;
         argv.push('--wait', '--timeout', String(Math.ceil(waitMs / 1000)));
+        argv.push('--', String(value.terminal), String(value.text));
         return { argv, timeoutMs: Math.max(defaultTimeoutMs, waitMs + HERDR_WAIT_GRACE_MS) };
       },
       true
@@ -248,12 +258,15 @@ export function createHerdrHandlers(options: HerdrHandlerOptions = {}) {
         const agent = typeof value.agent === 'string' && AGENTS.has(value.agent) ? value.agent : 'claude';
         const argv = ['run', '--bg', '--json'];
         if (typeof value.name === 'string') argv.push('--name', value.name);
-        if (typeof value.cwd === 'string') argv.push('--cwd', value.cwd);
+        if (typeof value.cwd === 'string') {
+          if (!options.fsPolicy) throw new IntegrationError('fs_roots_unconfigured', 'Herdr working directories require configured filesystem roots');
+          argv.push('--cwd', containJcPath(value.cwd, options.fsPolicy));
+        }
         if (value.noParent === true) argv.push('--no-parent');
         else if (typeof value.parent === 'string') argv.push('--parent', value.parent);
         if (value.outliveParent === true) argv.push('--outlive-parent');
         if (typeof value.model === 'string') argv.push('--model', value.model);
-        argv.push(agent, String(value.task));
+        argv.push('--', agent, String(value.task));
         return { argv };
       },
       true

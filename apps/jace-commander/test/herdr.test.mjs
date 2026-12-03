@@ -184,6 +184,26 @@ try {
   assert.equal(validateJcHerdrArguments('herdr_read', { terminal: 't1', lines: 2001 }), undefined);
   assert.equal(validateJcHerdrArguments('jc_status', {}), undefined);
 
+  // A cwd approved earlier can be swapped before dispatch. Resolve it again
+  // under JC roots and pass hc the canonical path, never the swappable link.
+  const allowed = path.join(tmp, 'allowed');
+  const inside = path.join(allowed, 'inside');
+  const outside = path.join(tmp, 'outside');
+  await fs.mkdir(inside, { recursive: true });
+  await fs.mkdir(outside);
+  const selected = path.join(allowed, 'selected');
+  await fs.symlink(inside, selected);
+  const confined = createHerdrHandlers({ env: envFor(), workload: workload(), fsPolicy: { roots: [allowed], deniedRoots: [] } });
+  await fakeHc('{"started":true}');
+  assert.equal((await confined.orchestrate({ task: 'review', agent: 'pi', cwd: selected })).ok, true);
+  assert.deepEqual(await readJson('argv.json'), ['run', '--bg', '--json', '--cwd', inside, '--', 'pi', 'review']);
+  await fs.rm(selected);
+  await fs.symlink(outside, selected);
+  await fs.rm(record('argv.json'));
+  const swapped = await confined.orchestrate({ task: 'review', agent: 'pi', cwd: selected });
+  assert.equal(swapped.error?.kind, 'path_not_allowed');
+  await assert.rejects(fs.access(record('argv.json')), 'hc must not run after cwd escapes its root');
+
   console.log('herdr handlers: env allowlist, socket pre-check, sandbox, wait timeouts, canonical validation PASS');
 } finally {
   await new Promise((resolve) => core.close(resolve));

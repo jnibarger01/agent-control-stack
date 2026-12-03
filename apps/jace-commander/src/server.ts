@@ -517,7 +517,7 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
   const search = createSearchRegistry();
   const processes = createProcessRegistry({ shells: config.shells });
   // hc runs in the same workload sandbox as process and git tools.
-  const herdr = { ...createHerdrHandlers({ workload: fsPolicy.workload }), ...deps.herdrHandlers };
+  const herdr = { ...createHerdrHandlers({ workload: fsPolicy.workload, fsPolicy }), ...deps.herdrHandlers };
   /**
    * ACS-backed tools (the `acs` provider) in the local preset: `off` refuses without touching the
    * network; `required` fails fast when ACS is down; either way an unreachable ACS becomes the

@@ -24,7 +24,8 @@ await new Promise((resolve) => core.listen(socketPath, resolve));
 const envFor = (extra = {}) => ({ PATH: bin, XDG_RUNTIME_DIR: runDir, ...extra });
 const handlers = createHerdrHandlers({
   env: envFor({ HOME: tmp, XDG_CONFIG_HOME: tmp, HC_TEST_OK: 'yes', HC_AUTH: 'nope', HC_CREDENTIALS: 'nope', HC_TERMINAL_ID: 't9', HC_SECRET_TOKEN: 'never-return-this' }),
-  timeoutMs: 15000
+  timeoutMs: 15000,
+  fsPolicy: { roots: [tmp], deniedRoots: [] }
 });
 try {
   await fake('{"terminals":[{"id":"t1"}]}');
@@ -107,16 +108,34 @@ try {
   const prompt = await handlers.prompt(promptArgs);
   assert.equal(prompt.ok, true);
   assert.deepEqual(prompt.result, { sent: true });
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['send','t1','continue','--json','--wait','--timeout','3']);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['send','--json','--wait','--timeout','3','--','t1','continue']);
+  assert.equal((await handlers.prompt({ terminal: 't1', text: '--help' })).ok, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['send','--json','--','t1','--help']);
   assert.deepEqual(promptArgs, { terminal: 't1', text: 'continue', wait: true, timeoutMs: 3000 });
 
   await fake('{"terminal":"t7"}');
-  const orchestrate = await handlers.orchestrate({ task: 'review the diff', agent: 'codex', name: 'jc-review', cwd: '/home/jacen', noParent: true, outliveParent: true });
+  const orchestrate = await handlers.orchestrate({ task: 'review the diff', agent: 'codex', name: 'jc-review', cwd: tmp, noParent: true, outliveParent: true });
   assert.equal(orchestrate.ok, true);
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--name','jc-review','--cwd','/home/jacen','--no-parent','--outlive-parent','codex','review the diff']);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--name','jc-review','--cwd',tmp,'--no-parent','--outlive-parent','--','codex','review the diff']);
   const orchestrateModel = await handlers.orchestrate({ task: 'refactor', agent: 'pi', model: 'openai/gpt-5' });
   assert.equal(orchestrateModel.ok, true);
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--model','openai/gpt-5','pi','refactor']);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--model','openai/gpt-5','--','pi','refactor']);
+  assert.equal((await handlers.orchestrate({ task: '--help', agent: 'pi' })).ok, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--','pi','--help']);
+  const inside = path.join(tmp, 'inside');
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'jc-herdr-outside-'));
+  const selected = path.join(tmp, 'selected');
+  await fs.mkdir(inside);
+  await fs.symlink(inside, selected);
+  assert.equal((await handlers.orchestrate({ task: 'review', agent: 'pi', cwd: selected })).ok, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['run','--bg','--json','--cwd',inside,'--','pi','review']);
+  await fs.rm(selected);
+  await fs.symlink(outside, selected);
+  await fs.rm(path.join(tmp,'argv.json'));
+  const escaped = await handlers.orchestrate({ task: 'review', agent: 'pi', cwd: selected });
+  assert.equal(escaped.error?.kind, 'path_not_allowed');
+  await assert.rejects(fs.access(path.join(tmp,'argv.json')));
+  await fs.rm(outside, { recursive: true, force: true });
   const badModel = await handlers.orchestrate({ task: 'refactor', agent: 'pi', model: 'bad model' });
   assert.equal(badModel.ok, false);
   assert.equal(badModel.error.kind, 'invalid_argument');
@@ -139,7 +158,7 @@ try {
   await fake('{"sent":true}');
   const defaultWait = await handlers.prompt({ terminal: 't1', text: 'go', wait: true });
   assert.equal(defaultWait.ok, true);
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['send','t1','go','--json','--wait','--timeout','120']);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(tmp,'argv.json'),'utf8')), ['send','--json','--wait','--timeout','120','--','t1','go']);
 
   // The outer kill follows the requested wait, not the short default for other calls.
   await fake('{"sent":true}', 0, 600);
