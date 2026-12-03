@@ -179,7 +179,6 @@ describe("forward-compatible migrations (bridge release B0)", () => {
     expect(splitStatements(sql)).toHaveLength(3);
     expect(nonAdditiveStatements(sql)).toEqual([]);
   });
-
   it("keeps a database with a listed migration healthy", () => {
     const path = migratedDatabase();
     for (const entry of forwardCompatibleMigrations()) applyLater(path, entry, fixtureSql(entry.filename));

@@ -154,8 +154,9 @@ const migrationFiles = [
   // 075 remains reserved for separately integrating ARES / JC context-pack work.
   { version: 76, name: "jace_commander_native_tools", filename: "076_jace_commander_native_tools.sql" },
   { version: 77, name: "jace_mem_capability_issuances", filename: "077_jace_mem_capability_issuances.sql" },
-  { version: 78, name: "jc_native_gui_tools", filename: "078_jc_native_gui_tools.sql" }
-  // 079–088 are reserved below; see RESERVED_MIGRATION_VERSIONS and docs/migrations/reservations.md.
+  { version: 78, name: "jc_native_gui_tools", filename: "078_jc_native_gui_tools.sql" },
+  { version: 79, name: "device_auth_refresh_recovery", filename: "079_device_auth_refresh_recovery.sql" },
+  { version: 80, name: "device_auth_dpop", filename: "080_device_auth_dpop.sql" }
 ] as const;
 
 /**
@@ -167,11 +168,9 @@ const migrationFiles = [
 export const RESERVED_MIGRATION_VERSIONS: Readonly<Record<number, { name: string | null; lineage: string }>> = {
   // A null name holds or retires the version without permitting registration; see docs/migrations/reservations.md.
   75: { name: null, lineage: "ARES / JC context-pack integration (#400)" },
-  79: { name: "device_auth_refresh_recovery", lineage: "JCA2 device auth (#459, #469)" },
-  80: { name: "device_auth_dpop", lineage: "JCA2 device auth (#459, #469)" },
   81: { name: "black_box_durable", lineage: "JC kernel witness (feat/jc-kernel-witness-*)" },
   82: { name: "black_box_transactional_worm_v2", lineage: "JC kernel witness (feat/jc-kernel-witness-*)" },
-  83: { name: null, lineage: "Retired draft retry-fence slot (#465/#467), superseded by 088 above 084–087" },
+  83: { name: null, lineage: "Retired draft retry-fence slot (#465/#467), superseded by 088 above 084-087" },
   84: { name: "jc_herdr_readonly_tools", lineage: "JC Herdr read-only tools (#471)" },
   85: { name: "jc_herdr_agent_tools", lineage: "JC Herdr agent tools (#471)" },
   86: { name: "jc_herdr_approval_issuances", lineage: "JC Herdr approval issuances (#471)" },
