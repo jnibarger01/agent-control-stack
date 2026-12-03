@@ -167,6 +167,13 @@ export function callerPrincipal(meta: Record<string, unknown> | undefined, trust
   return `${sub}|${client}`;
 }
 
+function herdrCallerIsOwner(meta: Record<string, unknown> | undefined, config: JcConfig): boolean {
+  if (!config.gatewayMetaTrusted || !config.herdrOwnerSubject) return false;
+  const gateway = meta?.gateway;
+  if (!gateway || typeof gateway !== 'object') return false;
+  return (gateway as Record<string, unknown>).sub === config.herdrOwnerSubject;
+}
+
 /** Tool names served in standalone mode, derived from the manifest. */
 export const JC_STANDALONE_TOOL_NAMES: readonly string[] = Object.freeze(
   JC_TOOLS.map((tool) => tool.name).filter((name) => jcStandaloneToolAllowed(name)),
@@ -315,6 +322,12 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
       (route.provider === 'jc.process' || ['start_search', 'get_more_search_results', 'list_searches', 'stop_search'].includes(name))) {
       return fail('JC_PRINCIPAL_REQUIRED', 'stateful process and search tools require an authenticated gateway principal');
     }
+    // Reject a different authenticated owner before a mutating Herdr call can
+    // reach ACS's current-authority lookup; no operation reaches the handler.
+    if (jcRequiresAcsCapability(name) && capability !== undefined && !herdrCallerIsOwner(request.params._meta as Record<string, unknown> | undefined, config)) {
+      recordTrace(trace, name, args, { ok: false, code: 'JC_HERDR_OWNER_DENIED', principal: principal ?? 'unverified', ...routeTrace(route) });
+      return fail('JC_HERDR_OWNER_DENIED', 'Herdr tools are restricted to the configured workstation owner');
+    }
     let authorization: JcAuthorization | undefined;
     let localAuthorization: JcLocalAuthorization | undefined;
     // What the privileged handler forwards to the root helper. Under the local authorizer it is
@@ -395,6 +408,10 @@ export function createJcServer(config: JcConfig, mode: JcMode, deps: JcServerDep
         `${name} requires a verified ACS-issued capability; nothing ran`,
         { jaceCommanderMode: mode, acsAuthorization: { version: 'acs.jc.v1', decision: 'denied', code: 'JC_CAPABILITY_REQUIRED' }, ...routeMeta },
       );
+    }
+    if (jcRequiresAcsCapability(name) && !herdrCallerIsOwner(request.params._meta as Record<string, unknown> | undefined, config)) {
+      recordTrace(trace, name, args, { ok: false, code: 'JC_HERDR_OWNER_DENIED', principal: principal ?? 'unverified', ...routeTrace(route) });
+      return fail('JC_HERDR_OWNER_DENIED', 'Herdr tools are restricted to the configured workstation owner');
     }
 
     // Durable intent BEFORE the side effect for anything above read that JC itself

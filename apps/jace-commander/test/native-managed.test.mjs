@@ -12,7 +12,7 @@ const root=path.join(tmp,'work'); fs.mkdirSync(root);
 const issuer=makeIssuer(); let mode='active'; let helperCalls=0;
 const config=loadJcConfig({JC_ACS_AUTHORITY_TOKEN:'test-authority-read-token',HOME:tmp,JC_STATE_DIR:path.join(tmp,'state'),JC_FS_ROOTS:root,
  JC_ACS_URL:'http://127.0.0.1:9',JC_RUNTIME_ID:'jc-test-runtime',JC_ACS_PUBLIC_KEY:issuer.publicKeyB64,
- JC_ACS_KEY_ID:issuer.keyId,JC_GATEWAY_META_TRUSTED:'1'});
+ JC_ACS_KEY_ID:issuer.keyId,JC_GATEWAY_META_TRUSTED:'1',JC_HERDR_OWNER_SUBJECT:'alice'});
 const server=createJcServer(config,'managed',{
  helperAvailable:async()=>false,invokeHelper:async()=>{helperCalls++;return {ok:true};},
  fetchImpl:async()=>{
@@ -34,6 +34,12 @@ const call=(...args)=>client.callTool(request(...args));
 const code=(r)=>r.structuredContent?.error?.code;
 const ok=(r)=>assert.equal(r.isError,undefined,JSON.stringify(r));
 try {
+ for (const name of ['herdr_status','herdr_terminals','herdr_read','herdr_prompt','herdr_orchestrate']) {
+  const args=name==='herdr_read'?{terminal:'t1'}:name==='herdr_prompt'?{terminal:'t1',text:'test'}:name==='herdr_orchestrate'?{task:'test'}:{};
+  assert.equal(code(await call(name,args,'bob')),'JC_HERDR_OWNER_DENIED',name);
+  const missing=request(name,args);delete missing._meta.gateway;
+  assert.equal(code(await client.callTool(missing)),'JC_PRINCIPAL_REQUIRED',name);
+ }
  const file=path.join(root,'marker');
  const args={command:'printf approved',cwd:root,waitMs:1000};
  ok(await call('run_command',args));

@@ -187,6 +187,8 @@ const JC_CHILD_ENV_KEYS = [
   "JC_ACS_PUBLIC_KEY",
   "JC_ACS_KEY_ID",
   "JC_RUNTIME_ID",
+  // One authenticated OAuth subject owns this service's Herdr Core session.
+  "JC_HERDR_OWNER_SUBJECT",
   "JC_STATE_DIR",
   "JC_PUBLIC_MCP_URL",
   "JC_SHELLS",
