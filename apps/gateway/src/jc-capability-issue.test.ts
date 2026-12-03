@@ -161,6 +161,33 @@ async function withGateway(
 const PRIV_ARGS = { argv: ["/usr/bin/apt-get", "update"], timeoutMs: 120000 };
 
 describe("POST /jc/capability/issue (acs.jc.v1)", () => {
+  it("uses a bounded Herdr standing grant for repeated prompts and denies other terminals", () =>
+    withGateway(async (ctx) => {
+      const previous = process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON;
+      process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON = JSON.stringify([
+        {
+          id: "owner-default",
+          subject: ACTOR,
+          runtimeId: RUNTIME_ID,
+          session: "default",
+          issuedAt: new Date(Date.now() - 1000).toISOString(),
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          tools: ["herdr_prompt", "herdr_orchestrate"],
+          terminals: ["t1"],
+          agents: ["pi"]
+        }
+      ]);
+      try {
+        for (const text of ["hello", "again"]) {
+          const response = await issue(ctx, "herdr_prompt", { terminal: "t1", text });
+          expect(response.statusCode, response.body).toBe(200);
+        }
+        expect((await issue(ctx, "herdr_prompt", { terminal: "t2", text: "hello" })).statusCode).toBe(409);
+      } finally {
+        if (previous === undefined) delete process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON;
+        else process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON = previous;
+      }
+    }));
   it("marks readiness unavailable when the authorization catalog drifts from the manifest", () =>
     withGateway(async (ctx) => {
       const db = new DatabaseSync(ctx.dbPath);
