@@ -48,7 +48,7 @@ function fakeAcs({ pendingPolls = 2, finalError } = {}) {
 const sleeps = [];
 const sleep = async (ms) => { sleeps.push(ms); };
 
-await test('device flow: prompt, slow_down backoff, pending, success with valid PoP; credentials stored 0600', async () => {
+await test('device flow: prompt, slow_down backoff, pending, success with valid PoP; key kept out of plain files', async () => {
   const acs = fakeAcs();
   let prompt;
   const creds = await deviceLogin({ acsUrl: ACS, stateDir: tmp, fetchImpl: acs.fetchImpl, sleep, onPrompt: (p) => { prompt = p; } });
@@ -57,7 +57,16 @@ await test('device flow: prompt, slow_down backoff, pending, success with valid 
   assert.equal(creds.principal, 'jace');
   assert.deepEqual(sleeps, [1000, 6000, 6000], 'slow_down adds 5s to the interval');
   assert.equal(fs.statSync(credentialsPath(tmp)).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(path.join(tmp, 'device-key.pem')).mode & 0o777, 0o600);
+  // The device key now lives in the OS keystore (or the encrypted fallback), never as a plain PEM file.
+  assert.equal(fs.existsSync(path.join(tmp, 'device-key.pem')), false, 'no plaintext device key on disk');
+  const metadata = fs.readFileSync(credentialsPath(tmp), 'utf8');
+  assert.doesNotMatch(metadata, /PRIVATE KEY|at-1|rt-1/, 'metadata file holds no key or token material');
+  const encryptedDir = path.join(tmp, 'secrets');
+  if (fs.existsSync(encryptedDir)) {
+    for (const name of fs.readdirSync(encryptedDir)) {
+      assert.equal(fs.statSync(path.join(encryptedDir, name)).mode & 0o777, 0o600, name);
+    }
+  }
 });
 
 await test('denied authorization surfaces the ACS error and stores nothing new', async () => {
@@ -74,7 +83,10 @@ await test('token selection: env wins; foreign ACS origin never gets our token; 
   const acs = fakeAcs();
   const later = () => Date.now() + 899_000;
   assert.equal(await acsAccessToken(ACS, tmp, {}, acs.fetchImpl, later), 'at-2');
-  assert.equal(loadCredentials(tmp).refreshToken, 'rt-2');
+  // The rotated pair is persisted in the keystore, not the metadata file: the next call reuses it without refreshing.
+  assert.equal(loadCredentials(tmp).refreshToken, null, 'metadata never exposes the refresh token');
+  assert.doesNotMatch(fs.readFileSync(credentialsPath(tmp), 'utf8'), /rt-2|at-2/);
+  assert.equal(await acsAccessToken(ACS, tmp, {}), 'at-2');
 });
 
 await test('token requests are time-bounded (abort signal attached)', async () => {
