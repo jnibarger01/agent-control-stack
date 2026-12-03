@@ -115,6 +115,13 @@ describe("B2: self-approval is refused; admin approval is accepted for every gat
           if (code) {
             expect(() => registry.recordIssuance(binding)).toThrow(expect.objectContaining({ code }));
           } else {
+            expect(() =>
+              registry.recordIssuance({
+                ...binding,
+                issuedAt: new Date(now + 50_000).toISOString(),
+                expiresAt: new Date(now + 70_000).toISOString()
+              })
+            ).toThrow(expect.objectContaining({ code: "jace_commander_capability_lease_rejected" }));
             expect(() => registry.recordIssuance({ ...binding, requesterSubject: "" })).toThrow(
               expect.objectContaining({ code: "jace_commander_requester_unknown" })
             );

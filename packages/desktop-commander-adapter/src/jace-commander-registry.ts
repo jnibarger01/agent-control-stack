@@ -93,7 +93,7 @@ export class SqliteJaceCommanderIssuanceRegistry {
     return this.transaction(() => {
       const lease = this.db
         .prepare(
-          `SELECT leases.plan_hash, leases.approval_id, attempts.current_fencing_epoch, attempts.claimed_by_worker_id, heads.current_plan_hash
+          `SELECT leases.plan_hash, leases.approval_id, leases.expires_at, attempts.current_fencing_epoch, attempts.claimed_by_worker_id, heads.current_plan_hash
           FROM attempt_leases leases
           JOIN execution_attempts attempts ON attempts.attempt_id = leases.attempt_id AND attempts.work_item_id = leases.work_item_id
           JOIN execution_plan_heads heads ON heads.work_item_id = leases.work_item_id
@@ -104,6 +104,7 @@ export class SqliteJaceCommanderIssuanceRegistry {
         | {
             plan_hash: string;
             approval_id: string | null;
+            expires_at: string;
             current_fencing_epoch: number;
             claimed_by_worker_id: string | null;
             current_plan_hash: string;
@@ -112,6 +113,7 @@ export class SqliteJaceCommanderIssuanceRegistry {
       if (
         !lease ||
         lease.plan_hash !== input.planHash ||
+        lease.expires_at < input.expiresAt ||
         lease.current_plan_hash !== input.planHash ||
         lease.current_fencing_epoch !== input.fencingEpoch ||
         lease.claimed_by_worker_id !== input.workerId
