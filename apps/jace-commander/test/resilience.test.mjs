@@ -270,6 +270,18 @@ await test('client: tools/list re-inits on a session-bearing 404 (status alone)'
   assert.equal(sends.initialize, 2);
 });
 
+await test('client: tools/list follows nextCursor pages without truncating', async () => {
+  const cursors = [];
+  const { sends, client } = fakeEdge({ onList: (n, msg) => {
+    cursors.push(msg.params?.cursor);
+    return json({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: n === 1 ? 'a' : 'b' }], ...(n === 1 ? { nextCursor: 'page-2' } : {}) } });
+  } });
+  const tools = await client.listTools();
+  assert.deepEqual(tools.map((tool) => tool.name), ['a', 'b']);
+  assert.equal(sends['tools/list'], 2);
+  assert.deepEqual(cursors, [undefined, 'page-2']);
+});
+
 await test('client: idempotent initialize / tools/list still retry on 5xx and network errors', async () => {
   {
     const { sends, client } = fakeEdge({ onInit: (n, msg) => (n < 3 ? json({ error: 'server' }, 503) : INIT_OK(msg)), onList: (n, msg) => (n < 3 ? json({ error: 'server' }, 503) : json({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'a' }] } })) });

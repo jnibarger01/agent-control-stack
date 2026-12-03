@@ -154,8 +154,11 @@ const migrationFiles = [
   // 075 remains reserved for separately integrating ARES / JC context-pack work.
   { version: 76, name: "jace_commander_native_tools", filename: "076_jace_commander_native_tools.sql" },
   { version: 77, name: "jace_mem_capability_issuances", filename: "077_jace_mem_capability_issuances.sql" },
-  { version: 78, name: "jc_native_gui_tools", filename: "078_jc_native_gui_tools.sql" }
-  // 079–088 are reserved below; see RESERVED_MIGRATION_VERSIONS and docs/migrations/reservations.md.
+  { version: 78, name: "jc_native_gui_tools", filename: "078_jc_native_gui_tools.sql" },
+  // 079–083 and 087–088 remain reserved; 084–086 ship with the Herdr tool catalog below.
+  { version: 84, name: "jc_herdr_readonly_tools", filename: "084_jc_herdr_readonly_tools.sql" },
+  { version: 85, name: "jc_herdr_agent_tools", filename: "085_jc_herdr_agent_tools.sql" },
+  { version: 86, name: "jc_herdr_approval_issuances", filename: "086_jc_herdr_approval_issuances.sql" }
 ] as const;
 
 /**
@@ -172,9 +175,6 @@ export const RESERVED_MIGRATION_VERSIONS: Readonly<Record<number, { name: string
   81: { name: "black_box_durable", lineage: "JC kernel witness (feat/jc-kernel-witness-*)" },
   82: { name: "black_box_transactional_worm_v2", lineage: "JC kernel witness (feat/jc-kernel-witness-*)" },
   83: { name: null, lineage: "Retired draft retry-fence slot (#465/#467), superseded by 088 above 084–087" },
-  84: { name: "jc_herdr_readonly_tools", lineage: "JC Herdr read-only tools (#471)" },
-  85: { name: "jc_herdr_agent_tools", lineage: "JC Herdr agent tools (#471)" },
-  86: { name: "jc_herdr_approval_issuances", lineage: "JC Herdr approval issuances (#471)" },
   87: { name: "jc_herdr_control_tools", lineage: "JC Herdr control tools (feat/jc-herdr-orchestration-20261128)" },
   88: { name: "retry_fence_cleanup_evidence", lineage: "ACS Rust migration retry fence & cleanup evidence (ADR-0032)" }
 };

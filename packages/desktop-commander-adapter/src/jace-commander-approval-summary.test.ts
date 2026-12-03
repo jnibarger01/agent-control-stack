@@ -42,7 +42,9 @@ describe("Jace Commander approval-gated tools (manifest-derived)", () => {
         "move_file",
         "privileged_exec",
         "start_process",
-        "write_file"
+        "write_file",
+        "herdr_prompt",
+        "herdr_orchestrate"
       ].sort()
     );
     for (const tool of GATED) {
@@ -115,6 +117,19 @@ describe("B3: approvers see a bounded, redacted summary of the validated argumen
       tool: "acs_read",
       invocationHash: invocation.invocationHash
     });
+  });
+
+  it("herdr orchestration approval shows its session lifetime and parent binding", () => {
+    const invocation = validateJaceCommanderInvocation("herdr_orchestrate", {
+      task: "review the diff", agent: "pi", cwd: "/srv/work", parent: "t1", outliveParent: true
+    });
+    expect(jaceCommanderApprovalSummary(invocation)).toMatchObject({
+      parent: "t1", outliveParent: true, invocationHash: invocation.invocationHash
+    });
+    const detached = validateJaceCommanderInvocation("herdr_orchestrate", {
+      task: "review the diff", agent: "pi", cwd: "/srv/work", noParent: true
+    });
+    expect(jaceCommanderApprovalSummary(detached)).toMatchObject({ noParent: true });
   });
 
   it("redaction covers common secret shapes", () => {

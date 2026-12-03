@@ -94,6 +94,84 @@ describe("native JC forward migration", () => {
         expect(() => insert.run(...next)).toThrow(/CHECK constraint/);
       }
       expect(db.prepare("PRAGMA foreign_key_list('jace_commander_capability_issuances')").all()).toHaveLength(6);
+
+      // The Herdr migrations must extend the deployed v78 table without losing
+      // prior issuance rows, replay constraints, foreign keys or append-only guards.
+      db.exec(
+        readFileSync(new URL("../../../storage/migrations/078_jc_native_gui_tools.sql", import.meta.url), "utf8")
+      );
+      const historical = db
+        .prepare("SELECT * FROM jace_commander_capability_issuances ORDER BY capability_issuance_id")
+        .all();
+      for (const filename of [
+        "084_jc_herdr_readonly_tools.sql",
+        "085_jc_herdr_agent_tools.sql",
+        "086_jc_herdr_approval_issuances.sql"
+      ]) {
+        db.exec(readFileSync(new URL(`../../../storage/migrations/${filename}`, import.meta.url), "utf8"));
+      }
+      expect(
+        db.prepare("SELECT * FROM jace_commander_capability_issuances ORDER BY capability_issuance_id").all()
+      ).toEqual(historical);
+      expect(db.prepare("PRAGMA foreign_key_list('jace_commander_capability_issuances')").all()).toHaveLength(6);
+      for (const name of [
+        "idx_jc_capability_one_per_invocation",
+        "idx_jc_capability_one_per_approval",
+        "idx_jc_capability_issued"
+      ]) {
+        expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?").get(name)).toBeDefined();
+      }
+      expect(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name LIKE 'jace_commander_capability_issuances_no_%'"
+          )
+          .get()
+      ).toEqual({ count: 2 });
+
+      const afterHerdr = db.prepare(
+        "INSERT INTO jace_commander_capability_issuances(" +
+          fields.join(",") +
+          ") VALUES(" +
+          fields.map(() => "?").join(",") +
+          ")"
+      );
+      for (const [index, tool] of ["herdr_status", "herdr_terminals", "herdr_read"].entries()) {
+        const allowed = [...row];
+        allowed[0] = `cap-herdr-read-${index}`;
+        allowed[5] = tool;
+        allowed[8] = Buffer.from(`herdr-read-${index}`).toString("hex").padEnd(64, "0");
+        allowed[9] = null;
+        allowed[10] = null;
+        allowed[12] = Buffer.from(`herdr-read-nonce-${index}`).toString("hex").padEnd(64, "0");
+        expect(() => afterHerdr.run(...allowed)).not.toThrow();
+        const unauthorizedApproval = [...allowed];
+        unauthorizedApproval[0] += "-approval";
+        unauthorizedApproval[9] = `approval-herdr-read-${index}`;
+        unauthorizedApproval[10] = "operator";
+        unauthorizedApproval[12] = Buffer.from(`herdr-read-approval-nonce-${index}`).toString("hex").padEnd(64, "0");
+        expect(() => afterHerdr.run(...unauthorizedApproval)).toThrow(/CHECK constraint/);
+      }
+      for (const [index, tool] of ["herdr_prompt", "herdr_orchestrate"].entries()) {
+        const noApproval = [...row];
+        noApproval[0] = `cap-herdr-exec-no-approval-${index}`;
+        noApproval[5] = tool;
+        noApproval[8] = Buffer.from(`herdr-exec-no-approval-${index}`).toString("hex").padEnd(64, "0");
+        noApproval[9] = null;
+        noApproval[10] = null;
+        noApproval[12] = Buffer.from(`herdr-exec-no-approval-nonce-${index}`).toString("hex").padEnd(64, "0");
+        expect(() => afterHerdr.run(...noApproval)).toThrow(/CHECK constraint/);
+        const approved = [...noApproval];
+        approved[0] += "-approved";
+        approved[9] = `approval-herdr-exec-${index}`;
+        approved[10] = "operator";
+        approved[12] = Buffer.from(`herdr-exec-approved-nonce-${index}`).toString("hex").padEnd(64, "0");
+        expect(() => afterHerdr.run(...approved)).not.toThrow();
+      }
+      expect(() => db.exec("UPDATE jace_commander_capability_issuances SET runtime_id='changed'")).toThrow(
+        /append-only/
+      );
+      expect(() => db.exec("DELETE FROM jace_commander_capability_issuances")).toThrow(/append-only/);
     } finally {
       db.close();
     }

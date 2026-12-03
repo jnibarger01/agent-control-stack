@@ -28,8 +28,14 @@ not installed.
 ## Deploying a gateway release
 
 `scripts/deploy-gateway-release.sh [--label <name>]` builds the committed HEAD, seals and smoke-tests it against a copy
-of the live database, then activates it for the `acs-gateway.service` user unit. Run it from one terminal, with nothing
-else touching the service.
+of the live database, then activates it for the `acs-recovery.service` user unit. Its local stable-install defaults are:
+release root `~/.local/lib/acs-gateway/releases` (ACS artifacts under `acs/<sha7>-<label>`), build Node
+`~/.cache/acs-toolchain/node-v24.16.0/bin/node` copied as a regular file into the immutable release toolchain at
+`~/.local/lib/acs-gateway/releases/_node/v24.16.0/bin/node`, base environment `~/.config/acs/acs-gateway.env`, followed by the
+stable override `~/.config/acs/stable-install/acs.env`. It writes `99-z-immutable-release.conf`, which sorts after the
+existing `99-stable-install.conf` without overwriting that file. Use `ACS_GATEWAY_UNIT`, `ACS_RELEASES_DIR`,
+`ACS_RELEASE_NODE_DIR`, `ACS_GATEWAY_ENV_FILE`, `ACS_GATEWAY_STABLE_ENV_FILE`, or `ACS_RELEASE_DROPIN_NAME` only when
+targeting an explicitly different installation. Run it from one terminal, with nothing else touching the service.
 
 - **One at a time.** Locks keyed by the unit and by the database (canonical path), in the account's own `/run/user/<uid>`, refuse a second deploy, whatever
   `ACS_RELEASES_DIR`, `TMPDIR` or `XDG_RUNTIME_DIR` it uses.

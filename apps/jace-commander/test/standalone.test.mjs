@@ -57,7 +57,7 @@ async function test(name, fn) {
 }
 
 const MUTATING = ['gui_screenshot', 'gui_action', 'delete_file', 'run_command', 'start_terminal_session', 'interact_with_process','write_file', 'move_file', 'edit_block', 'create_directory', 'start_process', 'kill_process',
-  'git_add', 'git_commit', 'git_fetch', 'git_push', 'privileged_exec', 'acs_submit_mission'];
+  'git_add', 'git_commit', 'git_fetch', 'git_push', 'privileged_exec', 'acs_submit_mission', 'herdr_prompt', 'herdr_orchestrate'];
 const gated = JC_MANIFEST.tools.filter((tool) => tool.requiresApproval || tool.scopes.some((scope) => !scope.endsWith('.read')) || tool.name === 'gui_screenshot');
 
 // Arguments that would succeed in managed mode, so a refusal can only come from the standalone gate.
@@ -82,6 +82,8 @@ const ARGS = {
   git_push: { repo, expectedHead: 'a'.repeat(40) },
   privileged_exec: { argv: ['/usr/bin/id'] },
   acs_submit_mission: { title: 't', intent: 'i', target: {} },
+  herdr_prompt: { terminal: 't1', text: 'echo pwned' },
+  herdr_orchestrate: { task: 'echo pwned', agent: 'pi', model: 'openai/gpt-5' },
 };
 
 const standalone = await connect('standalone');
@@ -91,7 +93,9 @@ await test('the gated set is derived from the manifest and covers every approval
   assert.deepEqual(gated.map((tool) => tool.name).sort(), [...MUTATING].sort());
   for (const tool of gated) assert.equal(jcStandaloneToolAllowed(tool.name), false, tool.name);
   assert.equal(jcStandaloneToolAllowed('no_such_tool'), false);
-  assert.equal(JC_STANDALONE_TOOL_NAMES.length, JC_MANIFEST.tools.length - gated.length);
+  const capabilityOnly = ['herdr_status', 'herdr_terminals', 'herdr_read'];
+  assert.equal(JC_STANDALONE_TOOL_NAMES.length, JC_MANIFEST.tools.length - gated.length - capabilityOnly.length);
+  for (const name of capabilityOnly) assert.equal(jcStandaloneToolAllowed(name), false, `${name} must never be standalone`);
 });
 
 await test('standalone tools/list omits every write, exec, git-mutation and approval-gated tool', async () => {

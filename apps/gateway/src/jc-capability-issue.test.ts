@@ -161,6 +161,51 @@ async function withGateway(
 const PRIV_ARGS = { argv: ["/usr/bin/apt-get", "update"], timeoutMs: 120000 };
 
 describe("POST /jc/capability/issue (acs.jc.v1)", () => {
+  it("uses a bounded Herdr standing grant for repeated prompts and denies other terminals", () =>
+    withGateway(async (ctx) => {
+      const previous = process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON;
+      process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON = JSON.stringify([
+        {
+          id: "owner-default",
+          subject: ACTOR,
+          runtimeId: RUNTIME_ID,
+          session: "default",
+          issuedAt: new Date(Date.now() - 1000).toISOString(),
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          tools: ["herdr_prompt", "herdr_orchestrate"],
+          terminals: ["t1"],
+          agents: ["pi"],
+          cwds: ["/tmp/work"]
+        }
+      ]);
+      try {
+        for (const text of ["hello", "again"]) {
+          const response = await issue(ctx, "herdr_prompt", { terminal: "t1", text });
+          expect(response.statusCode, response.body).toBe(200);
+        }
+        expect((await issue(ctx, "herdr_prompt", { terminal: "t2", text: "hello" })).statusCode).toBe(409);
+      } finally {
+        if (previous === undefined) delete process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON;
+        else process.env.ACS_JC_HERDR_STANDING_GRANTS_JSON = previous;
+      }
+    }));
+  it("marks readiness unavailable when the authorization catalog drifts from the manifest", () =>
+    withGateway(async (ctx) => {
+      const db = new DatabaseSync(ctx.dbPath);
+      try {
+        db.exec("DROP TRIGGER jace_commander_tools_no_delete");
+        db.prepare("DELETE FROM jace_commander_tools WHERE tool_name = ?").run("herdr_status");
+      } finally {
+        db.close();
+      }
+      const ready = await ctx.app.inject({ method: "GET", url: "/readyz" });
+      expect(ready.statusCode).toBe(503);
+      expect(ready.json().checks.jaceCommanderCatalog).toMatchObject({
+        ok: false,
+        code: "jace_commander_catalog_drift",
+        missing: ["herdr_status"]
+      });
+    }));
   it("matches the desktop-commander verifier's invocation hash (cross-repo interop vector)", () => {
     // Values computed by desktop-commander dist/jace-commander/contract.js computeJcInvocationHash.
     expect(jaceCommanderInvocationHash("privileged_exec", PRIV_ARGS)).toBe(
@@ -205,6 +250,72 @@ describe("POST /jc/capability/issue (acs.jc.v1)", () => {
       expect(Date.parse(payload.expiresAt) - Date.parse(payload.issuedAt)).toBeLessThanOrEqual(30_000);
       expect(capability.keyId).toBe("jc-test-key");
       expect(signatureValid(ctx, capability)).toBe(true);
+    }));
+
+  it("issues process.read capabilities for all Herdr read tools without execution approval", () =>
+    withGateway(async (ctx) => {
+      const fixtures = [
+        ["herdr_status", {}],
+        ["herdr_terminals", { all: true }],
+        ["herdr_read", { terminal: "t1", lines: 7 }]
+      ] as const;
+      for (const [tool, args] of fixtures) {
+        const wrongBridge = await issue(ctx, tool, args as Record<string, unknown>, DC_BRIDGE_TOKEN);
+        expect(wrongBridge.statusCode, `${tool}: ${wrongBridge.body}`).toBe(403);
+        expect(wrongBridge.json().code).toBe("jc_bridge_identity_required");
+
+        const response = await issue(ctx, tool, args as Record<string, unknown>);
+        expect(response.statusCode, `${tool}: ${response.body}`).toBe(200);
+        const capability = response.json().capability;
+        expect(capability.payload).toMatchObject({
+          version: "acs.jc.v1",
+          audience: "jace-commander",
+          toolName: tool,
+          normalizedArguments: args,
+          scopes: ["process.read"]
+        });
+        expect(capability.payload.approvalId).toBeUndefined();
+        expect(capability.payload.approvedByActorId).toBeUndefined();
+        expect(signatureValid(ctx, capability)).toBe(true);
+
+        const db = new DatabaseSync(ctx.dbPath);
+        try {
+          const row = db
+            .prepare(
+              "SELECT tool_name, approval_id, approved_by_actor_id FROM jace_commander_capability_issuances WHERE tool_name = ?"
+            )
+            .get(tool) as { tool_name: string; approval_id: string | null; approved_by_actor_id: string | null };
+          expect(row).toEqual({ tool_name: tool, approval_id: null, approved_by_actor_id: null });
+        } finally {
+          db.close();
+        }
+      }
+    }));
+
+  it("rejects malformed arguments for every Herdr tool before capability issuance", () =>
+    withGateway(async (ctx) => {
+      const invalid = [
+        ["herdr_status", { extra: true }],
+        ["herdr_terminals", { all: "yes" }],
+        ["herdr_read", { terminal: "t1", lines: 2001 }],
+        ["herdr_prompt", { terminal: "t1", text: "" }],
+        ["herdr_orchestrate", { task: "inspect", agent: "shell" }]
+      ] as const;
+      for (const [tool, args] of invalid) {
+        const response = await issue(ctx, tool, args as Record<string, unknown>);
+        expect(response.statusCode, `${tool}: ${response.body}`).toBe(400);
+        expect(response.json().code).toBe("jace_commander_argument_invalid");
+        expect(response.json().capability).toBeUndefined();
+      }
+      const db = new DatabaseSync(ctx.dbPath);
+      try {
+        const rows = db
+          .prepare("SELECT COUNT(*) AS count FROM jace_commander_capability_issuances WHERE tool_name LIKE 'herdr_%'")
+          .get() as { count: number };
+        expect(rows.count).toBe(0);
+      } finally {
+        db.close();
+      }
     }));
 
   it("denies unknown tools and invalid arguments deterministically", () =>
@@ -395,6 +506,25 @@ describe("POST /jc/capability/issue: every approval-gated tool (B2 self-approval
       git_push: {
         args: { repo: ws, remote: "origin", branch: "main", expectedHead: head },
         fields: { repo: ws, remote: "origin", branch: "main", expectedHead: head }
+      },
+      herdr_prompt: {
+        args: { terminal: "t1", text: "continue", wait: true },
+        fields: {
+          terminal: "t1",
+          inputBytes: 8,
+          inputSha256: "e256ee8e7aff6957a781d8328f0f68e26996564c81fa458da59fbca2305138ad",
+          wait: true
+        }
+      },
+      herdr_orchestrate: {
+        args: { task: "review the diff", agent: "pi", model: "openai/gpt-5", cwd: ws },
+        fields: {
+          agent: "pi",
+          model: "openai/gpt-5",
+          taskBytes: 15,
+          taskSha256: "8af10fb382daed707a8c8400787f0720133afd068aeb06bf336baa76f2cb8f41",
+          cwd: ws
+        }
       }
     };
   };
@@ -405,8 +535,8 @@ describe("POST /jc/capability/issue: every approval-gated tool (B2 self-approval
     return [dir];
   };
 
-  it("the gated list is the manifest's (16 tools) and every one has fixtures", () => {
-    expect(GATED).toHaveLength(16);
+  it("the gated list is the manifest's (18 tools) and every one has fixtures", () => {
+    expect(GATED).toHaveLength(18);
     const fixtures = argsFor("/tmp/x");
     for (const tool of GATED) expect(fixtures[tool], tool).toBeDefined();
   });
@@ -417,6 +547,12 @@ describe("POST /jc/capability/issue: every approval-gated tool (B2 self-approval
         const fixtures = argsFor(ctx.root);
         for (const tool of GATED) {
           const { args, fields } = fixtures[tool]!;
+          if (tool === "herdr_prompt" || tool === "herdr_orchestrate") {
+            expect(jaceCommanderToolPolicy(tool)).toMatchObject({ scopes: ["process.exec"], requiresApproval: true });
+            const wrongBridge = await issue(ctx, tool, args, DC_BRIDGE_TOKEN);
+            expect(wrongBridge.statusCode, `${tool}: ${wrongBridge.body}`).toBe(403);
+            expect(wrongBridge.json().code).toBe("jc_bridge_identity_required");
+          }
           const held = await issue(ctx, tool, args);
           expect(held.statusCode, `${tool}: ${held.body}`).toBe(409);
           const pending = held.json();
@@ -725,6 +861,25 @@ describe("POST /jc/capability/issue: filesystem tools (fs.read, ACS containment)
           paths: [join(ctx.root, "workspace", "src", "index.ts"), "/etc/hostname"]
         });
         expect(many.statusCode).toBe(403);
+      },
+      true,
+      workspace
+    ));
+
+  it("denies Herdr orchestration outside the ACS roots before approval", () =>
+    withGateway(
+      async (ctx) => {
+        const response = await issue(ctx, "herdr_orchestrate", {
+          task: "inspect the repository",
+          agent: "pi",
+          cwd: "/etc"
+        });
+        expect(response.statusCode).toBe(403);
+        expect(response.json()).toMatchObject({
+          decision: "deny",
+          reason: "path_not_allowed",
+          code: "jace_commander_path_outside_allow_root"
+        });
       },
       true,
       workspace

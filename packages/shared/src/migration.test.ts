@@ -1020,9 +1020,21 @@ describe("migration version reservations", () => {
     });
     const shipped = controlPlaneMigrations().map((migration) => migration.version);
     const highest = Math.max(...shipped);
-    for (const version of Object.keys(RESERVED_MIGRATION_VERSIONS).map(Number)) {
-      if (shipped.includes(version)) continue;
-      expect(version === 75 || version > highest, `reserved version ${version}`).toBe(true);
+    expect(highest).toBeLessThan(88);
+  });
+
+  it("migration 086 extends the immutable issuance approval CHECK for Herdr tools", () => {
+    const db = database();
+    try {
+      const row = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jace_commander_capability_issuances'")
+        .get() as { sql: string } | undefined;
+      expect(row?.sql).toContain("'herdr_prompt'");
+      expect(row?.sql).toContain("'herdr_orchestrate'");
+      expect(row?.sql).toContain("AND approval_id IS NOT NULL");
+      expect(row?.sql).toContain("AND approval_id IS NULL");
+    } finally {
+      db.close();
     }
   });
 
