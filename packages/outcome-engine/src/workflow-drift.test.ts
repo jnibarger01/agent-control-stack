@@ -48,12 +48,14 @@ describe("external merge exposure model", () => {
     expect(jn).toMatch(
       /group: pr-merge-classifier-[^\n]*\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.event\.check_run\.head_sha \}\}/u
     );
-    // PR comments are posted once per pull request event, never per check_run.
-    const comments = jn.match(/gh pr comment/gu) ?? [];
-    expect(comments.length).toBeGreaterThan(0);
-    expect(jn.match(/if \[\[ "\$GITHUB_EVENT_NAME" != "check_run" \]\]; then\n\s+gh pr comment/gu) ?? []).toHaveLength(
-      comments.length
+    // PR comments go through comment_once, which skips only an identical earlier comment, so a
+    // cancelled run cannot suppress it and repeated check_run runs cannot repeat it.
+    expect(jn.match(/gh pr comment/gu) ?? []).toHaveLength(1);
+    expect(jn).toMatch(
+      /comment_once\(\) \{[\s\S]*?grep -qxF -- "\$body"[\s\S]*?gh pr comment --repo "\$REPO" "\$PR" -b "\$body"/u
     );
+    expect(jn.match(/^\s+comment_once "/gmu) ?? []).toHaveLength(2);
+    expect(jn).not.toContain("GITHUB_EVENT_NAME");
     // The GitHub Free plan-gated 403 on classic protection uses the checked-in contract, like the ruleset 403.
     expect(jn).toContain('prc_ruleset_access_mode "$protection_status" "$protection_error"');
     const dependabot = workflows.find(({ name }) => name === "dependabot-auto-merge.yml")?.text ?? "";

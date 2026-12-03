@@ -77,6 +77,16 @@ jobs:
 
           block() { echo "BLOCK: $*" >&2; exit 1; }
           summary() { echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
+          # Post a PR comment once. Runs for the same head can cancel each other,
+          # so any event may be the one that survives to comment; skip only when
+          # this workflow already posted the identical line.
+          comment_once() {
+            local body="$1" existing
+            existing="$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | .body' 2>/dev/null || true)"
+            grep -qxF -- "$body" <<<"$existing" && return 0
+            gh pr comment --repo "$REPO" "$PR" -b "$body" >/dev/null
+          }
 
           # Some check_run events have no associated open PR. Ignore those
           # safely; the PR-triggered run remains the authoritative classifier.
@@ -182,10 +192,7 @@ jobs:
           if (( sensitive )); then
             summary "Result: security-sensitive path detected; auto-merge disabled."
             gh pr merge --repo "$REPO" --disable-auto "$PR" >/dev/null 2>&1 || true
-            # Comment once per pull request event, not again for every check_run.
-            if [[ "$GITHUB_EVENT_NAME" != "check_run" ]]; then
-              gh pr comment --repo "$REPO" "$PR" -b "Security-sensitive path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
-            fi
+            comment_once "Security-sensitive path detected. Auto-merge is disabled; this needs an independent human approval and a human merge."
             exit 0
           fi
 
@@ -193,10 +200,7 @@ jobs:
           if (( !allow )); then
             summary "Result: unclassified path detected; auto-merge disabled."
             gh pr merge --repo "$REPO" --disable-auto "$PR" >/dev/null 2>&1 || true
-            # Comment once per pull request event, not again for every check_run.
-            if [[ "$GITHUB_EVENT_NAME" != "check_run" ]]; then
-              gh pr comment --repo "$REPO" "$PR" -b "Unclassified path detected. Auto-merge is disabled; this needs an independent human approval and a human merge." >/dev/null
-            fi
+            comment_once "Unclassified path detected. Auto-merge is disabled; this needs an independent human approval and a human merge."
             exit 0
           fi
 
