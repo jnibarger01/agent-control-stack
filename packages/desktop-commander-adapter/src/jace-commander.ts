@@ -87,7 +87,9 @@ export function containJaceCommanderInvocation(
   // Fail closed when read access is wider than the write boundary.
   if (
     containment.writeRoots !== undefined &&
-    (invocation.toolName === "start_process" || invocation.toolName === "privileged_exec")
+    (invocation.toolName === "start_process" ||
+      invocation.toolName === "privileged_exec" ||
+      invocation.toolName === "herdr_orchestrate")
   ) {
     throw new ControlStackError(
       "jace_commander_path_not_allowed",
