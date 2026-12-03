@@ -12,7 +12,8 @@ const grant = {
   expiresAt: "2026-12-02T13:00:00.000Z",
   tools: ["herdr_prompt", "herdr_orchestrate"],
   terminals: ["owned-terminal"],
-  agents: ["pi"]
+  agents: ["pi"],
+  cwds: ["/tmp/work"]
 };
 const check = (tool: string, args: Record<string, unknown>, entry = grant, subject = "jacen", time = now) =>
   herdrStandingGrantFor(
@@ -34,12 +35,33 @@ describe("Herdr standing grants", () => {
   });
 
   it("requires bounded orchestration and never grants other JC tools", () => {
-    expect(check("herdr_orchestrate", { task: "inspect", agent: "pi", cwd: "/tmp/work" })).toBeDefined();
+    expect(
+      check("herdr_orchestrate", { task: "inspect", agent: "pi", cwd: "/tmp/work", parent: "owned-terminal" })
+    ).toBeDefined();
     expect(check("herdr_orchestrate", { task: "inspect", agent: "pi" })).toBeUndefined();
     expect(
-      check("herdr_orchestrate", { task: "inspect", agent: "pi", cwd: "/tmp/work", outliveParent: true })
+      check("herdr_orchestrate", {
+        task: "inspect",
+        agent: "pi",
+        cwd: "/tmp/work",
+        parent: "owned-terminal",
+        outliveParent: true
+      })
     ).toBeUndefined();
-    expect(check("herdr_orchestrate", { task: "inspect", agent: "claude", cwd: "/tmp/work" })).toBeUndefined();
+    expect(
+      check("herdr_orchestrate", {
+        task: "inspect",
+        agent: "pi",
+        cwd: "/tmp/work",
+        noParent: true
+      })
+    ).toBeUndefined();
+    expect(
+      check("herdr_orchestrate", { task: "inspect", agent: "pi", cwd: "/tmp/other", parent: "owned-terminal" })
+    ).toBeUndefined();
+    expect(
+      check("herdr_orchestrate", { task: "inspect", agent: "claude", cwd: "/tmp/work", parent: "owned-terminal" })
+    ).toBeUndefined();
     expect(
       check("herdr_orchestrate", { task: "inspect", agent: "pi", cwd: "/tmp/work", parent: "other" })
     ).toBeUndefined();

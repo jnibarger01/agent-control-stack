@@ -10,6 +10,7 @@ export interface HerdrStandingGrant {
   readonly tools: readonly ("herdr_prompt" | "herdr_orchestrate")[];
   readonly terminals: readonly string[];
   readonly agents: readonly string[];
+  readonly cwds: readonly string[];
 }
 
 /** Local operator configuration is the grant authority; invalid or expired entries fail closed. */
@@ -44,6 +45,8 @@ export function herdrStandingGrantFor(
       !grant.terminals.every((terminal) => typeof terminal === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(terminal)) ||
       !Array.isArray(grant.agents) ||
       !grant.agents.every((agent) => typeof agent === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(agent)) ||
+      !Array.isArray(grant.cwds) ||
+      !grant.cwds.every((cwd) => typeof cwd === "string" && cwd.startsWith("/") && !cwd.includes("\0")) ||
       typeof grant.issuedAt !== "string" ||
       typeof grant.expiresAt !== "string"
     )
@@ -61,8 +64,8 @@ export function herdrStandingGrantFor(
     if (invocation.toolName === "herdr_prompt" && !grant.terminals.includes(invocation.arguments.terminal)) continue;
     if (invocation.toolName === "herdr_orchestrate") {
       if (!grant.agents.includes(invocation.arguments.agent) || invocation.arguments.outliveParent === true) continue;
-      if (typeof invocation.arguments.cwd !== "string") continue;
-      if (invocation.arguments.parent !== undefined && !grant.terminals.includes(invocation.arguments.parent)) continue;
+      if (invocation.arguments.noParent === true || !grant.terminals.includes(invocation.arguments.parent)) continue;
+      if (!grant.cwds.includes(invocation.arguments.cwd)) continue;
     }
     return grant as unknown as HerdrStandingGrant;
   }

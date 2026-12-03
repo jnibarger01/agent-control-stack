@@ -174,7 +174,8 @@ describe("POST /jc/capability/issue (acs.jc.v1)", () => {
           expiresAt: new Date(Date.now() + 60_000).toISOString(),
           tools: ["herdr_prompt", "herdr_orchestrate"],
           terminals: ["t1"],
-          agents: ["pi"]
+          agents: ["pi"],
+          cwds: ["/tmp/work"]
         }
       ]);
       try {
