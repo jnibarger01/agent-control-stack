@@ -160,7 +160,11 @@ try {
   await fakeHc('{"sent":true}');
   const promptArgs = { terminal: 't1', text: 'go', wait: true };
   assert.equal((await handlers.prompt(promptArgs)).ok, true);
-  assert.deepEqual(await readJson('argv.json'), ['send', 't1', 'go', '--json', '--wait', '--timeout', String(HERDR_DEFAULT_PROMPT_WAIT_MS / 1000)]);
+  assert.deepEqual(await readJson('argv.json'), ['send', '--json', '--wait', '--timeout', String(HERDR_DEFAULT_PROMPT_WAIT_MS / 1000), '--', 't1', 'go']);
+  assert.equal((await handlers.prompt({ terminal: 't1', text: '--help' })).ok, true);
+  assert.deepEqual(await readJson('argv.json'), ['send', '--json', '--', 't1', '--help']);
+  assert.equal((await handlers.orchestrate({ task: '--help', agent: 'pi' })).ok, true);
+  assert.deepEqual(await readJson('argv.json'), ['run', '--bg', '--json', '--', 'pi', '--help']);
   assert.deepEqual(promptArgs, { terminal: 't1', text: 'go', wait: true }, 'signed arguments are never mutated');
   await fakeHc('{"sent":true}', { delay: 600 });
   const shortDefault = createHerdrHandlers({ env: envFor(), workload: workload(), timeoutMs: 200 });

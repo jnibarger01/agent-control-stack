@@ -265,13 +265,14 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
       'herdr_prompt',
       args,
       (value) => {
-        const argv = ['send', String(value.terminal), String(value.text), '--json'];
-        if (value.wait !== true) return { argv };
+        const argv = ['send', '--json'];
+        if (value.wait !== true) return { argv: [...argv, '--', String(value.terminal), String(value.text)] };
         // A waiting prompt always passes hc an explicit --timeout, and the outer
         // kill allows that wait plus a grace period, so a long turn is never cut
         // off early (which would invite a duplicate resend).
         const waitMs = typeof value.timeoutMs === 'number' ? value.timeoutMs : HERDR_DEFAULT_PROMPT_WAIT_MS;
         argv.push('--wait', '--timeout', String(Math.ceil(waitMs / 1000)));
+        argv.push('--', String(value.terminal), String(value.text));
         return { argv, timeoutMs: Math.max(defaultTimeoutMs, waitMs + HERDR_WAIT_GRACE_MS) };
       },
       true,
@@ -289,7 +290,8 @@ export function createHerdrHandlers(options: HerdrOptions = {}) {
         else if (typeof value.parent === 'string') argv.push('--parent', value.parent);
         if (value.outliveParent === true) argv.push('--outlive-parent');
         if (typeof value.model === 'string') argv.push('--model', value.model);
-        argv.push(agent, String(value.task));
+        // End option parsing before agent and task: a task may start with '-'.
+        argv.push('--', agent, String(value.task));
         return { argv };
       },
       true,

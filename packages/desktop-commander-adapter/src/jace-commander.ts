@@ -426,7 +426,10 @@ export const JACE_COMMANDER_APPROVAL_SUMMARY_BUILDERS: Readonly<Record<string, S
     taskBytes: Buffer.byteLength(str(args.task) ?? "", "utf8"),
     taskSha256: sha256Hex(str(args.task) ?? ""),
     ...(typeof args.cwd === "string" ? { cwd: pathText(args.cwd) } : {}),
-    ...(typeof args.name === "string" ? { name: args.name } : {})
+    ...(typeof args.name === "string" ? { name: args.name } : {}),
+    ...(typeof args.parent === "string" ? { parent: args.parent } : {}),
+    ...(args.noParent === true ? { noParent: true } : {}),
+    ...(args.outliveParent === true ? { outliveParent: true } : {})
   })
 });
 

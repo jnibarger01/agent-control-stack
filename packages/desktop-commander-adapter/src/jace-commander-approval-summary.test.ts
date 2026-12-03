@@ -119,6 +119,19 @@ describe("B3: approvers see a bounded, redacted summary of the validated argumen
     });
   });
 
+  it("herdr orchestration approval shows its session lifetime and parent binding", () => {
+    const invocation = validateJaceCommanderInvocation("herdr_orchestrate", {
+      task: "review the diff", agent: "pi", parent: "t1", outliveParent: true
+    });
+    expect(jaceCommanderApprovalSummary(invocation)).toMatchObject({
+      parent: "t1", outliveParent: true, invocationHash: invocation.invocationHash
+    });
+    const detached = validateJaceCommanderInvocation("herdr_orchestrate", {
+      task: "review the diff", agent: "pi", noParent: true
+    });
+    expect(jaceCommanderApprovalSummary(detached)).toMatchObject({ noParent: true });
+  });
+
   it("redaction covers common secret shapes", () => {
     // All fake. The AWS-shaped key is assembled at runtime so the repository secret
     // scanner (gitleaks) does not flag this test fixture.
