@@ -161,6 +161,23 @@ async function withGateway(
 const PRIV_ARGS = { argv: ["/usr/bin/apt-get", "update"], timeoutMs: 120000 };
 
 describe("POST /jc/capability/issue (acs.jc.v1)", () => {
+  it("marks readiness unavailable when the authorization catalog drifts from the manifest", () =>
+    withGateway(async (ctx) => {
+      const db = new DatabaseSync(ctx.dbPath);
+      try {
+        db.exec("DROP TRIGGER jace_commander_tools_no_delete");
+        db.prepare("DELETE FROM jace_commander_tools WHERE tool_name = ?").run("herdr_status");
+      } finally {
+        db.close();
+      }
+      const ready = await ctx.app.inject({ method: "GET", url: "/readyz" });
+      expect(ready.statusCode).toBe(503);
+      expect(ready.json().checks.jaceCommanderCatalog).toMatchObject({
+        ok: false,
+        code: "jace_commander_catalog_drift",
+        missing: ["herdr_status"]
+      });
+    }));
   it("matches the desktop-commander verifier's invocation hash (cross-repo interop vector)", () => {
     // Values computed by desktop-commander dist/jace-commander/contract.js computeJcInvocationHash.
     expect(jaceCommanderInvocationHash("privileged_exec", PRIV_ARGS)).toBe(

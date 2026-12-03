@@ -1134,6 +1134,7 @@ export function buildGateway(options: GatewayOptions = {}): FastifyInstance {
     };
     const sandboxCheck = evaluateSandboxReadyzCheck(options.sandboxReadiness);
     const health = mergeSandboxReadyzCheck(workItems.readinessHealth(), sandboxCheck);
+    const jcCatalog = jcSigningConfig ? jcIssuanceRegistry.catalogHealth(jaceCommanderToolNames()) : undefined;
     // Readiness is a reconciliation boundary: converge capacity accounting first so
     // an orphaned lease is reported as recovered rather than permanently unhealthy.
     if (fenceUnreservedBridgeLeases()) reapAdmissionPermits();
@@ -1148,17 +1149,18 @@ export function buildGateway(options: GatewayOptions = {}): FastifyInstance {
     }
     const nimbleCheck = nimbleRouting.enabled ? await probeNimbleRouting(nimbleRouting) : undefined;
     const nimbleOk = nimbleCheck === undefined || nimbleCheck.ok;
-    return reply.code(health.ok && nimbleOk ? 200 : 503).send({
+    return reply.code(health.ok && nimbleOk && (jcCatalog?.ok ?? true) ? 200 : 503).send({
       ...health,
-      ok: health.ok && nimbleOk,
+      ok: health.ok && nimbleOk && (jcCatalog?.ok ?? true),
       checks: nimbleCheck
         ? {
             ...health.checks,
+            ...(jcCatalog ? { jaceCommanderCatalog: jcCatalog } : {}),
             nimble: nimbleCheck.ok
               ? { ok: true, latencyMs: nimbleCheck.latencyMs, model: nimbleCheck.model }
               : { ok: false, code: nimbleCheck.code, latencyMs: nimbleCheck.latencyMs }
           }
-        : health.checks,
+        : { ...health.checks, ...(jcCatalog ? { jaceCommanderCatalog: jcCatalog } : {}) },
       execution: executionView
     });
   };

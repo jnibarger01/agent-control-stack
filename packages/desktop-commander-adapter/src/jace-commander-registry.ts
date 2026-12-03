@@ -51,6 +51,29 @@ export class SqliteJaceCommanderIssuanceRegistry {
     this.db.close();
   }
 
+  catalogHealth(expectedTools: readonly string[]): {
+    ok: boolean;
+    code?: string;
+    missing?: string[];
+    unexpected?: string[];
+  } {
+    try {
+      const actual = new Set(
+        (this.db.prepare("SELECT tool_name FROM jace_commander_tools").all() as Array<{ tool_name: string }>).map(
+          (row) => row.tool_name
+        )
+      );
+      const expected = new Set(expectedTools);
+      const missing = [...expected].filter((name) => !actual.has(name)).sort();
+      const unexpected = [...actual].filter((name) => !expected.has(name)).sort();
+      return missing.length || unexpected.length
+        ? { ok: false, code: "jace_commander_catalog_drift", missing, unexpected }
+        : { ok: true };
+    } catch {
+      return { ok: false, code: "jace_commander_catalog_unavailable" };
+    }
+  }
+
   recordIssuance(input: JaceCommanderIssuanceBinding): { requestHash: string; approvalId?: string } {
     const policy = jaceCommanderToolPolicy(input.toolName);
     if (!policy) throw new ControlStackError("jace_commander_tool_not_allowlisted", "unknown tool");
