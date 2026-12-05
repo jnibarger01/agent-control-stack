@@ -124,11 +124,31 @@ test('metadata must match its client_id, be public, and use allowed redirects', 
   const ok = { client_id: id, redirect_uris: ['https://app.example.com/cb'] };
   assert.deepEqual(parseClientMetadata(id, ok), { redirect_uris: ['https://app.example.com/cb'], token_endpoint_auth_method: 'none', grant_types: ['authorization_code'] });
   assert.throws(() => parseClientMetadata(id, { ...ok, client_id: 'https://evil.example/client.json' }), /does not match/);
-  assert.throws(() => parseClientMetadata(id, { ...ok, token_endpoint_auth_method: 'client_secret_post' }), /public client/);
+  assert.throws(() => parseClientMetadata(id, { ...ok, token_endpoint_auth_method: 'client_secret_post' }), /public-client/);
   assert.throws(() => parseClientMetadata(id, { ...ok, redirect_uris: [] }), /non-empty/);
   assert.throws(() => parseClientMetadata(id, { ...ok, redirect_uris: ['myapp://cb'] }), /allowed URIs/);
   assert.throws(() => parseClientMetadata(id, { ...ok, grant_types: ['password'] }), /grant_types/);
   assert.throws(() => parseClientMetadata(id, []), /JSON object/);
+});
+
+test('ChatGPT CIMD capabilities select none despite private_key_jwt preference', () => {
+  const id = 'https://chatgpt.com/oauth/client.json';
+  const doc = {
+    client_id: id,
+    client_name: 'ChatGPT',
+    redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+    token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+    token_endpoint_auth_method: 'private_key_jwt',
+    grant_types: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
+  };
+  assert.deepEqual(parseClientMetadata(id, doc), {
+    redirect_uris: doc.redirect_uris,
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token'],
+  });
+  assert.throws(() => parseClientMetadata(id, { ...doc, token_endpoint_auth_methods_supported: ['private_key_jwt'] }), /public-client/);
+  assert.throws(() => parseClientMetadata(id, { ...doc, token_endpoint_auth_methods_supported: 'none' }), /malformed/);
+  assert.throws(() => parseClientMetadata(id, { ...doc, redirect_uris: ['https://evil.example/callback'], client_id: 'https://evil.example/client.json' }), /does not match/);
 });
 
 test('registrable redirects: https or loopback http only, no fragments or userinfo', () => {

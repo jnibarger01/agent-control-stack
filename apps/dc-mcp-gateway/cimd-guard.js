@@ -117,13 +117,19 @@ export function parseClientMetadata(clientId, doc) {
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > 20 || !uris.every(isAllowedRedirectUri)) {
     throw new Error('client metadata redirect_uris must be a non-empty list of allowed URIs');
   }
-  const method = doc.token_endpoint_auth_method === undefined ? 'none' : doc.token_endpoint_auth_method;
-  if (method !== 'none') throw new Error('client metadata must be a public client (token_endpoint_auth_method none)');
+  // The plural field lists capabilities; the legacy singular field is only a preference.
+  // This authorization server advertises `none`, so select it when offered even if a
+  // client prefers private_key_jwt. Never claim or accept a method we cannot verify.
+  const methods = doc.token_endpoint_auth_methods_supported;
+  if (methods !== undefined && (!Array.isArray(methods) || !methods.every((method) => typeof method === 'string')))
+    throw new Error('client metadata token_endpoint_auth_methods_supported is malformed');
+  if (methods ? !methods.includes('none') : doc.token_endpoint_auth_method !== undefined && doc.token_endpoint_auth_method !== 'none')
+    throw new Error('client metadata must support public-client token exchange (none)');
   const grants = doc.grant_types === undefined ? ['authorization_code'] : doc.grant_types;
-  if (!Array.isArray(grants) || !grants.every((g) => g === 'authorization_code' || g === 'refresh_token')) {
+  if (!Array.isArray(grants) || !grants.every((g) => typeof g === 'string') || !grants.includes('authorization_code')) {
     throw new Error('client metadata grant_types unsupported');
   }
-  return { redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: grants };
+  return { redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: grants.filter((g) => g === 'authorization_code' || g === 'refresh_token') };
 }
 
 /** Parse a CIMD URL and reject everything that can be decided without touching the network. */

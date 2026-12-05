@@ -74,8 +74,9 @@ const MCP_INITIALIZE_UPSTREAM_TIMEOUT_MS = Number.isFinite(rawInitializeUpstream
 for (const [k, v] of Object.entries({ PUBLIC_ORIGIN, CONSENT_PASSPHRASE, SIGNING_KEY })) {
   if (!v) { console.error(`gateway: missing required env ${k}; refusing to start`); process.exit(1); }
 }
-if (DC2_ENABLED && (!DC2_API_KEY_FILE || (DC2_ALLOWED_REDIRECT_URIS.size === 0 && DC2_ALLOWED_CLIENT_IDS.size === 0))) {
-  console.error('gateway: DC2 requires an API key file and approved redirect URIs or client IDs'); process.exit(1);
+if (DC2_ENABLED && (!DC2_API_KEY_FILE || DC2_ALLOWED_REDIRECT_URIS.size === 0 ||
+  [...DC2_ALLOWED_REDIRECT_URIS].some((uri) => !isAllowedRedirectUri(uri) || uri.includes('*')))) {
+  console.error('gateway: DC2 requires an API key file and exact approved redirect URIs'); process.exit(1);
 }
 if (DC2_ENABLED && [RESOURCE, JC_RESOURCE].includes(DC2_RESOURCE)) {
   console.error('gateway: DC2 resource overlaps an existing lane'); process.exit(1);
@@ -175,8 +176,8 @@ function laneForClientResource(client, resource) {
   return client?.oauth_lane === 'jc' ? JC_OAUTH_LANE : client?.oauth_lane === 'dc2' && DC2_ENABLED ? DC2_OAUTH_LANE : DC_OAUTH_LANE;
 }
 function dc2ClientAllowed(clientId, client, redirectUri) {
-  return DC2_ALLOWED_CLIENT_IDS.has(clientId) ||
-    (client?.oauth_lane === 'dc2' && DC2_ALLOWED_REDIRECT_URIS.has(redirectUri));
+  return DC2_ALLOWED_REDIRECT_URIS.has(redirectUri) &&
+    (DC2_ALLOWED_CLIENT_IDS.has(clientId) || client?.oauth_lane === 'dc2');
 }
 
 // ---------------------------------------------------------------------------
