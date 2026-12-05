@@ -37,6 +37,12 @@
       "present": ["[REDACTED:assignment]"]
     },
     {
+      "name": "escaped short quoted value does not swallow the next escaped assignment",
+      "input": "{\"config\": \"PASSWORD=\\\"short\\\" API_KEY=\\\"{{longCred}}\\\"\"}",
+      "absent": ["{{longCred}}"],
+      "present": ["[REDACTED:assignment]"]
+    },
+    {
       "name": "short quoted value does not swallow the next assignment",
       "input": "PASSWORD=\"short\" API_KEY=\"{{longCred}}\"",
       "absent": ["{{longCred}}"],

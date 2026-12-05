@@ -134,7 +134,7 @@ const REDACTIONS: ReadonlyArray<{ name: string; pattern: RegExp; replace?: (matc
     // (quadratic time on input such as `a-a-a-…`). Keys longer than 128 characters before the secret word are not matched.
     // Quoted values are bounded for the same reason.
     pattern:
-      /(\\?["']?)(\b[A-Za-z0-9_.-]{0,128}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key))\1(\s*[:=]\s*)(?:(\\?["'])((?:\\.|(?!\4)[^\\\n]){6,4096}?)\4|((?:\\.|[^\\\s"',;]){6,}))/giu,
+      /(\\?["']?)(\b[A-Za-z0-9_.-]{0,128}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key))\1(\s*[:=]\s*)(?:(\\?["'])((?:(?!\4)(?:\\.|[^\\\n])){6,4096}?)\4|((?:\\.|[^\\\s"',;]){6,}))/giu,
     replace: (match, quote, key, separator, valueQuote, quotedValue, plainValue) => {
       const value: string | undefined = quotedValue ?? plainValue;
       // A value that is already a placeholder came from the structured pass; leave it, and do not count it again.
