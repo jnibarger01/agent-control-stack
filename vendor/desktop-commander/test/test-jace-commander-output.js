@@ -325,5 +325,17 @@ await test('kill on a concluded session never signals a process group, even one 
   assert.deepEqual(groupSignals, [], 'a group signal was sent to a concluded session');
 });
 
+await test('stdoutOffset is honoured, and the legacy offset applies to both streams', async () => {
+  // Both runtimes must read the canonical per-stream cursor and fall back to the legacy `offset` for each stream.
+  const started = registry.start({ argv: [exe('printf'), 'abcdef'], cwd: tmp, timeoutMs: 5000 }, policy);
+  await waitForExit(started.sessionId);
+  const canonical = await registry.output({ sessionId: started.sessionId, stdoutOffset: 2 });
+  assert.equal(canonical.stdout, 'cdef', 'stdoutOffset was ignored');
+  const legacy = await registry.output({ sessionId: started.sessionId, offset: 3 });
+  assert.equal(legacy.stdout, 'def', 'legacy offset did not apply to stdout');
+  const explicitWins = await registry.output({ sessionId: started.sessionId, offset: 3, stdoutOffset: 5 });
+  assert.equal(explicitWins.stdout, 'f', 'stdoutOffset must take precedence over offset');
+});
+
 console.log(`output: ${passed} passed`);
 fs.rmSync(tmp, { recursive: true, force: true });

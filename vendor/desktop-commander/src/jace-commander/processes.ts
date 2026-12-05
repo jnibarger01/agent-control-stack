@@ -368,8 +368,9 @@ export function createProcessRegistry(): ProcessRegistry {
     async output(args) {
       prune(Date.now());
       const session = requireSession(args.sessionId);
-      const stdoutOffset = parseCursor(args.offset, 'offset');
-      const stderrOffset = parseCursor(args.stderrOffset, 'stderrOffset');
+      // The canonical per-stream cursors win; the legacy unified `offset` applies to both streams when they are absent.
+      const stdoutOffset = parseCursor(args.stdoutOffset ?? args.offset, 'stdoutOffset');
+      const stderrOffset = parseCursor(args.stderrOffset ?? args.offset, 'stderrOffset');
       const waitMs = parseWait(args.waitMs);
       if (waitMs > 0 && session.state === 'running' && session.stdout.end === stdoutOffset && session.stderr.end === stderrOffset) {
         await new Promise<void>((resolve) => {

@@ -1075,6 +1075,11 @@ export const JC_MANIFEST: JcManifest = {
           "offset": {
             "type": "integer",
             "minimum": 0,
+            "description": "Legacy: absolute stdout cursor; applies to both streams when stdoutOffset or stderrOffset is absent"
+          },
+          "stdoutOffset": {
+            "type": "integer",
+            "minimum": 0,
             "description": "Absolute stdout cursor (default 0)"
           },
           "stderrOffset": {
@@ -1085,7 +1090,7 @@ export const JC_MANIFEST: JcManifest = {
           "waitMs": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 30000,
+            "maximum": 60000,
             "description": "Wait up to this long for new output when none is available"
           }
         },
