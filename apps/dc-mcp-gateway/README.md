@@ -45,6 +45,8 @@ ChatGPT ──HTTPS──► https://jacen-ubuntu.tailaa6d41.ts.net/mcp
     and existing sessions must re-initialize.
 - `test-e2e.sh` — end-to-end flow test (run against `GW=<url>`).
 
+The separately enabled Desktop Commander V2 lane is documented in [docs/dc2-lane.md](docs/dc2-lane.md). It uses `/dc2/mcp`, a distinct OAuth issuer and audience, approved client callbacks, and server-side injection of the loopback Supergateway key.
+
 ## Jace Commander lane (`/jc/mcp`)
 
 Optional second lane (`JC_ENABLED=1`). It serves the Jace Commander MCP server

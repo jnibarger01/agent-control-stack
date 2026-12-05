@@ -38,6 +38,14 @@ const UPSTREAM = process.env.UPSTREAM || 'http://127.0.0.1:8002';
 const JC_RESOURCE = process.env.JC_RESOURCE || `${PUBLIC_ORIGIN}/jc/mcp`;
 const JC_ISSUER = process.env.JC_ISSUER || `${PUBLIC_ORIGIN}/jc`;
 const JC_UPSTREAM = process.env.JC_UPSTREAM || 'http://127.0.0.1:8003';
+const DC2_ENABLED = process.env.DC2_ENABLED === '1';
+const DC2_RESOURCE = `${PUBLIC_ORIGIN}/dc2/mcp`;
+const DC2_ISSUER = `${PUBLIC_ORIGIN}/dc2`;
+const DC2_UPSTREAM = process.env.EDGE_TEST_MODE === '1' && /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.DC2_TEST_UPSTREAM || '')
+  ? process.env.DC2_TEST_UPSTREAM : 'http://127.0.0.1:8026';
+const DC2_API_KEY_FILE = process.env.DC2_API_KEY_FILE || '';
+const DC2_ALLOWED_REDIRECT_URIS = new Set((process.env.DC2_ALLOWED_REDIRECT_URIS || '').split(',').map((s) => s.trim()).filter(Boolean));
+const DC2_ALLOWED_CLIENT_IDS = new Set((process.env.DC2_ALLOWED_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean));
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CONSENT_PASSPHRASE = process.env.CONSENT_PASSPHRASE || '';
 const SIGNING_KEY = process.env.SIGNING_KEY || ''; // hex
@@ -65,6 +73,12 @@ const MCP_INITIALIZE_UPSTREAM_TIMEOUT_MS = Number.isFinite(rawInitializeUpstream
 
 for (const [k, v] of Object.entries({ PUBLIC_ORIGIN, CONSENT_PASSPHRASE, SIGNING_KEY })) {
   if (!v) { console.error(`gateway: missing required env ${k}; refusing to start`); process.exit(1); }
+}
+if (DC2_ENABLED && (!DC2_API_KEY_FILE || (DC2_ALLOWED_REDIRECT_URIS.size === 0 && DC2_ALLOWED_CLIENT_IDS.size === 0))) {
+  console.error('gateway: DC2 requires an API key file and approved redirect URIs or client IDs'); process.exit(1);
+}
+if (DC2_ENABLED && [RESOURCE, JC_RESOURCE].includes(DC2_RESOURCE)) {
+  console.error('gateway: DC2 resource overlaps an existing lane'); process.exit(1);
 }
 const NATIVE_RUNTIME_BOOTSTRAP = process.env.ACS_NATIVE_RUNTIME_BOOTSTRAP === '1';
 if (NATIVE_RUNTIME_BOOTSTRAP) enableAcsTiming(); // #375 diagnostics: event-loop delay baseline
@@ -107,6 +121,7 @@ const JC_META = {
   authorization_servers: [JC_ISSUER],
   scopes_supported: ['mcp'],
 };
+const DC2_META = { resource: DC2_RESOURCE, authorization_servers: [DC2_ISSUER], scopes_supported: ['mcp', 'offline_access'] };
 
 const DC_OAUTH_LANE = Object.freeze({
   name: 'dc', issuer: ISSUER, resource: RESOURCE, consentPath: '/authorize/consent',
@@ -114,11 +129,12 @@ const DC_OAUTH_LANE = Object.freeze({
 const JC_OAUTH_LANE = Object.freeze({
   name: 'jc', issuer: JC_ISSUER, resource: JC_RESOURCE, consentPath: '/authorize/consent',
 });
+const DC2_OAUTH_LANE = Object.freeze({ name: 'dc2', issuer: DC2_ISSUER, resource: DC2_RESOURCE, consentPath: '/authorize/consent' });
 
 const oauthEndpoint = (pathname, lane) => {
   const u = new URL(pathname, ISSUER);
-  if (lane.name === 'jc') {
-    u.searchParams.set('oauth_lane', 'jc');
+  if (lane.name !== 'dc') {
+    u.searchParams.set('oauth_lane', lane.name);
     u.searchParams.set('resource', lane.resource);
   }
   return u.toString();
@@ -133,7 +149,7 @@ const oauthMeta = (lane) => ({
   grant_types_supported: ['authorization_code', 'refresh_token'],
   code_challenge_methods_supported: ['S256'],
   token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
-  scopes_supported: ['mcp'],
+  scopes_supported: lane.name === 'dc2' ? ['mcp', 'offline_access'] : ['mcp'],
   client_id_metadata_document_supported: true,
   authorization_response_iss_parameter_supported: true,
   resource: lane.resource,
@@ -141,19 +157,26 @@ const oauthMeta = (lane) => ({
 });
 const AS_META = () => oauthMeta(DC_OAUTH_LANE);
 const JC_AS_META = () => oauthMeta(JC_OAUTH_LANE);
+const DC2_AS_META = () => oauthMeta(DC2_OAUTH_LANE);
 
 function laneForGrant(grant) {
   if (!grant) return null;
   if (grant.resource === RESOURCE && grant.issuer === ISSUER) return DC_OAUTH_LANE;
   if (grant.resource === JC_RESOURCE && grant.issuer === JC_ISSUER) return JC_OAUTH_LANE;
+  if (DC2_ENABLED && grant.resource === DC2_RESOURCE && grant.issuer === DC2_ISSUER) return DC2_OAUTH_LANE;
   return null;
 }
 
 function laneForClientResource(client, resource) {
+  if (DC2_ENABLED && resource === DC2_RESOURCE) return DC2_OAUTH_LANE;
   if (resource === JC_RESOURCE) return JC_OAUTH_LANE;
   if (resource === RESOURCE) return DC_OAUTH_LANE;
   if (resource) return null;
-  return client?.oauth_lane === 'jc' ? JC_OAUTH_LANE : DC_OAUTH_LANE;
+  return client?.oauth_lane === 'jc' ? JC_OAUTH_LANE : client?.oauth_lane === 'dc2' && DC2_ENABLED ? DC2_OAUTH_LANE : DC_OAUTH_LANE;
+}
+function dc2ClientAllowed(clientId, client, redirectUri) {
+  return DC2_ALLOWED_CLIENT_IDS.has(clientId) ||
+    (client?.oauth_lane === 'dc2' && DC2_ALLOWED_REDIRECT_URIS.has(redirectUri));
 }
 
 // ---------------------------------------------------------------------------
@@ -400,12 +423,14 @@ async function handleAuthorize(req, res, q, laneHint = null) {
     return redirect(res, u.toString());
   };
   if (!lane) return fail('invalid_target', 'unknown resource');
+  if (lane.name === 'dc2' && !dc2ClientAllowed(client_id, client, redirect_uri)) return fail('unauthorized_client', 'client is not approved for DC2');
   if (response_type !== 'code') return fail('unsupported_response_type', 'response_type must be code');
   if (!code_challenge || code_challenge_method !== 'S256') return fail('invalid_request', 'PKCE with S256 is required');
   // Same rule as the consent POST: an S256 challenge is exactly 43 base64url characters.
   if (!isPkceChallenge(code_challenge)) return fail('invalid_request', 'malformed code_challenge');
   if (resource !== lane.resource) return fail('invalid_target', 'resource does not belong to this OAuth lane');
-  const reqScope = (scope || 'mcp').split(' ').filter((s) => s === 'mcp' || s === 'openid' || s === 'email' || s === 'profile');
+  const reqScope = (scope || 'mcp').split(' ').filter((s) => s === 'mcp' || s === 'openid' || s === 'email' || s === 'profile' || (lane.name === 'dc2' && s === 'offline_access'));
+  if (lane.name === 'dc2' && !reqScope.includes('mcp')) return fail('invalid_scope', 'mcp scope required');
   if (reqScope.length === 0) return fail('invalid_scope', 'no permitted scope requested');
   return send(res, 200, consentPage({ ...q, resource }, lane), { 'Content-Type': 'text/html; charset=utf-8' });
 }
@@ -422,11 +447,13 @@ async function handleConsent(req, res, body, laneHint = null) {
   if (!client || !validRedirect(client, redirect_uri)) return send(res, 400, denyPage('Invalid client/redirect.'), { 'Content-Type': 'text/html; charset=utf-8' });
   const lane = laneHint || laneForClientResource(client, params.resource);
   if (!lane) return send(res, 400, denyPage('Unknown resource.'), { 'Content-Type': 'text/html; charset=utf-8' });
+  if (lane.name === 'dc2' && !dc2ClientAllowed(client_id, client, redirect_uri)) return send(res, 403, denyPage('Client is not approved for DC2.'), { 'Content-Type': 'text/html; charset=utf-8' });
   const resource = params.resource || lane.resource;
   if (resource !== lane.resource) return send(res, 400, denyPage('Resource does not belong to this OAuth lane.'), { 'Content-Type': 'text/html; charset=utf-8' });
   // The consent POST is a second entry point: it must enforce the same PKCE rule as /authorize, not trust the form.
   if (code_challenge_method !== 'S256' || !isPkceChallenge(code_challenge)) return send(res, 400, denyPage('PKCE with S256 is required.'), { 'Content-Type': 'text/html; charset=utf-8' });
-  const reqScope = (scope || 'mcp').split(' ').filter((s) => s === 'mcp' || s === 'openid' || s === 'email' || s === 'profile');
+  const reqScope = (scope || 'mcp').split(' ').filter((s) => s === 'mcp' || s === 'openid' || s === 'email' || s === 'profile' || (lane.name === 'dc2' && s === 'offline_access'));
+  if (lane.name === 'dc2' && !reqScope.includes('mcp')) return send(res, 400, denyPage('mcp scope required.'), { 'Content-Type': 'text/html; charset=utf-8' });
   if (reqScope.length === 0) return send(res, 400, denyPage('No permitted scope requested.'), { 'Content-Type': 'text/html; charset=utf-8' });
   const code = randId();
   codes.set(code, {
@@ -498,6 +525,7 @@ async function handleToken(req, res, body, laneHint = null) {
       return jsonError(res, 400, 'invalid_target', 'authorization code belongs to a different OAuth lane');
     const client = await resolveClient(client_id || g.client_id);
     if (!client || (client_id && client_id !== g.client_id)) return jsonError(res, 400, 'invalid_grant', 'client mismatch');
+    if (lane.name === 'dc2' && !dc2ClientAllowed(g.client_id, client, g.redirect_uri)) return jsonError(res, 403, 'unauthorized_client', 'client is not approved for DC2');
     if (client.client_secret && !equalSecrets(client.client_secret, client_secret)) return jsonError(res, 401, 'invalid_client', 'client auth failed');
     if (redirect_uri !== g.redirect_uri) return jsonError(res, 400, 'invalid_grant', 'redirect_uri mismatch');
     if (!code_verifier) return jsonError(res, 400, 'invalid_request', 'code_verifier required');
@@ -538,6 +566,8 @@ async function handleToken(req, res, body, laneHint = null) {
     if (!lane || (laneHint && (lane.resource !== laneHint.resource || lane.issuer !== laneHint.issuer)))
       return jsonError(res, 400, 'invalid_target', 'refresh token belongs to a different OAuth lane');
     if (resource && resource !== lane.resource) return jsonError(res, 400, 'invalid_target', 'resource mismatch');
+    if (lane.name === 'dc2' && !refreshClient?.redirect_uris?.some((uri) => dc2ClientAllowed(rec.client_id, refreshClient, uri)))
+      return jsonError(res, 403, 'unauthorized_client', 'client is not approved for DC2');
     rec.active = false;
     rec.rotatedAt = now();
     const t = issueTokens({ client_id: rec.client_id, scope: rec.scope }, lane, rec.family);
@@ -562,6 +592,8 @@ async function handleRegister(req, res, body, lane = DC_OAUTH_LANE) {
   const uris = meta.redirect_uris;
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > 20 || !uris.every(isAllowedRedirectUri))
     return jsonError(res, 400, 'invalid_redirect_uri', 'redirect_uris must be 1-20 https (or loopback http) URIs without fragments or userinfo');
+  if (lane.name === 'dc2' && !uris.every((uri) => DC2_ALLOWED_REDIRECT_URIS.has(uri)))
+    return jsonError(res, 403, 'unauthorized_client', 'redirect URI is not approved for DC2');
   const grants = meta.grant_types || ['authorization_code'];
   if (!grants.every((g) => ['authorization_code', 'refresh_token'].includes(g)))
     return jsonError(res, 400, 'invalid_client_metadata', 'unsupported grant_types');
@@ -571,7 +603,7 @@ async function handleRegister(req, res, body, lane = DC_OAUTH_LANE) {
     client_name: String(meta.client_name || 'dynamic-client').slice(0, 100),
     redirect_uris: uris, grant_types: grants,
     token_endpoint_auth_method: meta.token_endpoint_auth_method || 'none',
-    oauth_lane: lane.name === 'jc' ? 'jc' : 'dc',
+    oauth_lane: lane.name,
     scope: 'mcp', client_id_issued_at: now(),
   };
   if (client_secret) { clients[client_id].client_secret = client_secret; clients[client_id].client_secret_expires_at = 0; }
@@ -590,6 +622,7 @@ async function handleRegister(req, res, body, lane = DC_OAUTH_LANE) {
 // ---------------------------------------------------------------------------
 const CHALLENGE = () => 'Bearer resource_metadata="' + ISSUER + '/.well-known/oauth-protected-resource", scope="mcp"';
 const JC_CHALLENGE = () => 'Bearer resource_metadata="' + ISSUER + '/.well-known/oauth-protected-resource/jc/mcp", scope="mcp"';
+const DC2_CHALLENGE = () => 'Bearer resource_metadata="' + ISSUER + '/.well-known/oauth-protected-resource/dc2/mcp", scope="mcp"';
 
 function checkAuthDetailed(req, expectedResource = RESOURCE, expectedIssuer = ISSUER) {
   return classifyBearer(req.headers['authorization'] || '', { signingKey: SIGNING_KEY, issuer: expectedIssuer, resource: expectedResource, nowSec: now() });
@@ -606,7 +639,15 @@ function rejectBearer(res, laneName, result, baseChallenge) {
 // ---------------------------------------------------------------------------
 // Proxy /mcp -> Supergateway (streamable HTTP, streamed both directions)
 // ---------------------------------------------------------------------------
-const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'authorization', 'content-length', 'expect']);
+const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'authorization', 'content-length', 'expect', 'x-api-key']);
+const dc2Sessions = new Map();
+function dc2ApiKey() {
+  const stat = fs.statSync(DC2_API_KEY_FILE);
+  if (!stat.isFile() || (stat.mode & 0o077) !== 0) throw new Error('DC2 API key file must be a private regular file');
+  const key = fs.readFileSync(DC2_API_KEY_FILE, 'utf8').trim();
+  if (!key || key.includes('\n')) throw new Error('DC2 API key file must contain one key');
+  return key;
+}
 
 function proxyMcp(req, res, bodyBuf, auth, target = { base: UPSTREAM, pathname: null }) {
   const url = new URL(req.url, target.base);
@@ -620,6 +661,14 @@ function proxyMcp(req, res, bodyBuf, auth, target = { base: UPSTREAM, pathname: 
     headers[k] = v;
   }
   headers['x-forwarded-for'] = 'gateway-authenticated';
+  if (target.dc2) {
+    const session = req.headers['mcp-session-id'];
+    if (session && dc2Sessions.get(session) !== `${auth.sub}:${auth.client_id}`) {
+      return send(res, 403, { error: 'session_owner_mismatch' });
+    }
+    try { headers['x-api-key'] = dc2ApiKey(); }
+    catch { return send(res, 503, { error: 'dc2_credential_unavailable' }); }
+  }
   if (GATEWAY_EXECUTION_TOKEN && auth) {
     // Trusted transport attribution: attest the authenticated identity to the
     // executor. The bearer token itself is never forwarded (HOP-stripped).
@@ -634,13 +683,16 @@ function proxyMcp(req, res, bodyBuf, auth, target = { base: UPSTREAM, pathname: 
   headers.host = upstream.host;
   const opts = { protocol: upstream.protocol, hostname: upstream.hostname, port: upstream.port || (upstream.protocol === 'https:' ? 443 : 80), path: url.pathname + url.search, method: req.method, headers };
   const ureq = http.request(opts, (ures) => {
+    if (target.dc2 && typeof ures.headers['mcp-session-id'] === 'string')
+      dc2Sessions.set(ures.headers['mcp-session-id'], `${auth.sub}:${auth.client_id}`);
+    if (target.dc2 && req.method === 'DELETE' && req.headers['mcp-session-id']) dc2Sessions.delete(req.headers['mcp-session-id']);
     const out = {};
     for (const [k, v] of Object.entries(ures.headers)) if (!HOP.has(k.toLowerCase())) out[k] = v;
     res.writeHead(ures.statusCode || 502, out);
     ures.pipe(res); // stream: SSE / JSON both preserved, no buffering
   });
   ureq.setTimeout(15 * 60_000, () => ureq.destroy(new Error('upstream timeout')));
-  ureq.on('error', () => { if (!res.headersSent) { log(req.method, target.pathname ? '/jc/mcp' : '/mcp', 502, 'upstream error'); send(res, 502, { error: 'upstream_unavailable' }); } else res.destroy(); });
+  ureq.on('error', () => { if (!res.headersSent) { log(req.method, target.dc2 ? '/dc2/mcp' : target.pathname ? '/jc/mcp' : '/mcp', 502, 'upstream error'); send(res, 502, { error: 'upstream_unavailable' }); } else res.destroy(); });
   if (bodyBuf && bodyBuf.length) ureq.write(bodyBuf);
   ureq.end();
   req.on('aborted', () => ureq.destroy());
@@ -857,17 +909,24 @@ const server = http.createServer(async (req, res) => {
     if (pathName === '/.well-known/oauth-protected-resource/jc/mcp' && JC.enabled) {
       log('GET', pathName, 200); return send(res, 200, JC_META);
     }
+    if (pathName === '/.well-known/oauth-protected-resource/dc2/mcp' && DC2_ENABLED) {
+      log('GET', pathName, 200); return send(res, 200, DC2_META);
+    }
     if (pathName === '/.well-known/oauth-authorization-server' || pathName === '/.well-known/oauth-authorization-server/mcp' || pathName === '/.well-known/openid-configuration') {
       log('GET', pathName, 200); return send(res, 200, AS_META());
     }
     if (JC.enabled && (pathName === '/.well-known/oauth-authorization-server/jc' || pathName === '/jc/.well-known/oauth-authorization-server' || pathName === '/jc/.well-known/openid-configuration')) {
       log('GET', pathName, 200); return send(res, 200, JC_AS_META());
     }
+    if (DC2_ENABLED && (pathName === '/.well-known/oauth-authorization-server/dc2' || pathName === '/dc2/.well-known/oauth-authorization-server')) {
+      log('GET', pathName, 200); return send(res, 200, DC2_AS_META());
+    }
 
     // ---- OAuth endpoints ----
     if (pathName === '/authorize' && req.method === 'GET') {
       const q = parseQuery(req.url);
-      const lane = JC.enabled && q.oauth_lane === 'jc' ? JC_OAUTH_LANE : null;
+      if (q.oauth_lane && !['dc', ...(JC.enabled ? ['jc'] : []), ...(DC2_ENABLED ? ['dc2'] : [])].includes(q.oauth_lane)) return jsonError(res, 400, 'invalid_target', 'unknown OAuth lane');
+      const lane = JC.enabled && q.oauth_lane === 'jc' ? JC_OAUTH_LANE : DC2_ENABLED && q.oauth_lane === 'dc2' ? DC2_OAUTH_LANE : null;
       await handleAuthorize(req, res, q, lane); log('GET', '/authorize', res.statusCode); return;
     }
     if (pathName === '/authorize/consent' && req.method === 'POST') {
@@ -877,14 +936,29 @@ const server = http.createServer(async (req, res) => {
     if (pathName === '/token' && req.method === 'POST') {
       const body = await readBody(req);
       const q = parseQuery(req.url);
-      const lane = JC.enabled && q.oauth_lane === 'jc' ? JC_OAUTH_LANE : null;
+      if (q.oauth_lane && !['dc', ...(JC.enabled ? ['jc'] : []), ...(DC2_ENABLED ? ['dc2'] : [])].includes(q.oauth_lane)) return jsonError(res, 400, 'invalid_target', 'unknown OAuth lane');
+      const lane = JC.enabled && q.oauth_lane === 'jc' ? JC_OAUTH_LANE : DC2_ENABLED && q.oauth_lane === 'dc2' ? DC2_OAUTH_LANE : null;
       await handleToken(req, res, body, lane); log('POST', '/token', res.statusCode); return;
     }
     if (pathName === '/register' && req.method === 'POST') {
       const body = await readBody(req);
       const q = parseQuery(req.url);
-      const lane = JC.enabled && q.oauth_lane === 'jc' ? JC_OAUTH_LANE : DC_OAUTH_LANE;
+      if (q.oauth_lane && !['dc', ...(JC.enabled ? ['jc'] : []), ...(DC2_ENABLED ? ['dc2'] : [])].includes(q.oauth_lane)) return jsonError(res, 400, 'invalid_target', 'unknown OAuth lane');
+      const lane = JC.enabled && q.oauth_lane === 'jc' ? JC_OAUTH_LANE : DC2_ENABLED && q.oauth_lane === 'dc2' ? DC2_OAUTH_LANE : DC_OAUTH_LANE;
       await handleRegister(req, res, body, lane); log('POST', '/register', res.statusCode); return;
+    }
+
+    if (pathName === '/dc2/mcp' && DC2_ENABLED) {
+      const authResult = checkAuthDetailed(req, DC2_RESOURCE, DC2_ISSUER);
+      if (!authResult.ok) {
+        log(req.method, '/dc2/mcp', bearerRejectionStatus(authResult.reason), `auth required (${authResult.reason})`);
+        return rejectBearer(res, 'dc2', authResult, DC2_CHALLENGE());
+      }
+      const client = await resolveClient(authResult.payload.client_id);
+      if (!client?.redirect_uris?.some((uri) => dc2ClientAllowed(authResult.payload.client_id, client, uri)))
+        return send(res, 403, { error: 'unauthorized_client' });
+      const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : null;
+      return proxyMcp(req, res, body, authResult.payload, { base: DC2_UPSTREAM, pathname: '/mcp', dc2: true });
     }
 
     // ---- MCP proxy (auth required, all methods) ----
