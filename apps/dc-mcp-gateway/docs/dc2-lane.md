@@ -7,12 +7,14 @@ Configure the existing `jace-commander-auth-proxy.service` environment file with
 ```text
 DC2_ENABLED=1
 DC2_API_KEY_FILE=/home/jacen/.config/dc2-gateway/api-key
-DC2_ALLOWED_REDIRECT_URIS=https://approved-client.example/oauth/callback
+DC2_ALLOWED_REDIRECT_URIS=https://chatgpt.com/connector_platform_oauth_redirect
 ```
 
 `DC2_ALLOWED_REDIRECT_URIS` is a comma-separated list of exact, owner-approved callback URLs. Dynamic registration for the DC2 lane is refused unless every callback is on the list. Alternatively, `DC2_ALLOWED_CLIENT_IDS` lists preapproved client IDs. Keep the existing consent passphrase private: the gateway uses it to confirm the owner before issuing an authorization code. The current gateway binds issued tokens to its local owner subject `jacen`; it does not authenticate arbitrary Jace Auth users. Do not claim external identity verification from the consent page.
 
 The OAuth issuer is `https://cachyos-x8664.tailaa6d41.ts.net/dc2`. Its protected resource metadata is at `/.well-known/oauth-protected-resource/dc2/mcp`; authorization server metadata is at `/.well-known/oauth-authorization-server/dc2`. The metadata advertises `/authorize`, `/token`, and `/register` with `oauth_lane=dc2` and `resource` parameters, plus `mcp` and `offline_access` scopes. Clients use authorization code with PKCE S256 and the exact resource URI. Refresh tokens rotate and retain the DC2 issuer and audience. The gateway injects the loopback Supergateway API key after bearer validation, and it strips caller-supplied API keys. The upstream remains `127.0.0.1:8026/mcp`.
+
+RFC 9207: authorization server metadata advertises `authorization_response_iss_parameter_supported: true`; protected resource metadata identifies that same issuer. Both successful and error authorization redirects carry `iss` with the exact issuer value, regardless of whether the client supplied an `iss` request parameter.
 
 ## Staging and activation
 

@@ -50,9 +50,12 @@ test('DC2 OAuth lane enforces resource, client, key and session boundaries', asy
     const mcp = (token, session) => fetch(`${base}/dc2/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(session ? { 'mcp-session-id': session } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
     assert.equal((await mcp()).status, 401);
     assert.equal((await mcp('invalid')).status, 401);
-    assert.equal((await fetch(`${base}/.well-known/oauth-protected-resource/dc2/mcp`).then((r) => r.json())).resource, resource);
+    const protectedMetadata = await fetch(`${base}/.well-known/oauth-protected-resource/dc2/mcp`).then((r) => r.json());
+    assert.equal(protectedMetadata.resource, resource);
+    assert.deepEqual(protectedMetadata.authorization_servers, [`${origin}/dc2`]);
     const metadata = await fetch(`${base}/.well-known/oauth-authorization-server/dc2`).then((r) => r.json());
     assert.equal(metadata.issuer, `${origin}/dc2`);
+    assert.equal(metadata.authorization_response_iss_parameter_supported, true);
     assert.ok(metadata.scopes_supported.includes('offline_access'));
     const denied = await request('/register?oauth_lane=dc2', { redirect_uris: JSON.stringify(['https://evil.test/cb']) });
     assert.notEqual(denied.status, 201);
@@ -61,9 +64,18 @@ test('DC2 OAuth lane enforces resource, client, key and session boundaries', asy
     const { client_id: clientId } = await registered.json();
     const params = { client_id: clientId, redirect_uri: redirect, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', resource, scope: 'mcp offline_access', state: 'state-one' };
     assert.equal((await fetch(`${base}/authorize?${new URLSearchParams(params)}`)).status, 200);
+    const errorResponse = await fetch(`${base}/authorize?${new URLSearchParams({ ...params, code_challenge: '', iss: 'https://attacker.test' })}`, { redirect: 'manual' });
+    assert.equal(errorResponse.status, 302);
+    const errorLocation = new URL(errorResponse.headers.get('location'));
+    assert.equal(errorLocation.searchParams.get('error'), 'invalid_request');
+    assert.equal(errorLocation.searchParams.get('iss'), metadata.issuer);
+    const errorWithoutRequestIss = await fetch(`${base}/authorize?${new URLSearchParams({ ...params, code_challenge: '' })}`, { redirect: 'manual' });
+    assert.equal(new URL(errorWithoutRequestIss.headers.get('location')).searchParams.get('iss'), metadata.issuer);
     const consent = await request('/authorize/consent', { ...params, passphrase: 'owner-passphrase' });
     assert.equal(consent.status, 302);
-    const code = new URL(consent.headers.get('location')).searchParams.get('code');
+    const successLocation = new URL(consent.headers.get('location'));
+    assert.equal(successLocation.searchParams.get('iss'), metadata.issuer);
+    const code = successLocation.searchParams.get('code');
     const tokenFields = { client_id: clientId, redirect_uri: redirect, grant_type: 'authorization_code', code, code_verifier: verifier, resource };
     assert.equal((await request('/token?oauth_lane=jc', tokenFields)).status, 400);
     // A wrong-lane token attempt consumes the one-time code; obtain another after the negative test.

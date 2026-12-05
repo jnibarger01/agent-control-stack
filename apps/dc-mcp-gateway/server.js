@@ -419,7 +419,7 @@ async function handleAuthorize(req, res, q, laneHint = null) {
     const u = new URL(redirect_uri);
     u.searchParams.set('error', code); u.searchParams.set('error_description', desc);
     if (state) u.searchParams.set('state', state);
-    if (lane?.issuer && q.iss !== undefined) u.searchParams.set('iss', lane.issuer);
+    if (lane?.issuer) u.searchParams.set('iss', lane.issuer);
     return redirect(res, u.toString());
   };
   if (!lane) return fail('invalid_target', 'unknown resource');
