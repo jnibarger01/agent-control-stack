@@ -7,22 +7,23 @@ repository owner in GitHub. This document does not change them.
 
 ## Required settings
 
-Ruleset `CI required for merge` (id 22526882) currently requires `check`, `test`, and `gitleaks`. Add a `pull_request` rule to
+Ruleset `CI required for merge` (id 22526882) must require `check`, `test`, and `GitGuardian Security Checks`. Add a `pull_request` rule to
 the same ruleset, or to a new ruleset that targets `refs/heads/main`:
 
-| Setting                                                          | Value                      | Why the classifier needs it                            |
-| ---------------------------------------------------------------- | -------------------------- | ------------------------------------------------------ |
-| Require a pull request before merging                            | on                         | No direct pushes to `main`.                            |
-| Required approving reviews                                       | 0                          | Solo-owner governance; owner authorizes via classifier. |
-| Require approval of the most recent reviewable push              | false                      | Not required for solo-owner; classifier binds to HEAD. |
-| Dismiss stale pull request approvals when new commits are pushed | on                         | Matches the classifier's stale-dismissal check.        |
-| Require review from Code Owners                                  | off                        | Not required; path-based risk policy is authoritative. |
-| Required status checks                                           | `check`, `test`, `gitleaks` | All bound to GitHub Actions app (integration_id).      |
-| Bypass list                                                      | empty                      | No actor can skip the rules.                           |
+| Setting                                                          | Value                                          | Why the classifier needs it                                                             |
+| ---------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Require a pull request before merging                            | on                                             | No direct pushes to `main`.                                                             |
+| Required approving reviews                                       | 0                                              | Solo-owner governance; owner authorizes via classifier.                                 |
+| Require approval of the most recent reviewable push              | false                                          | Not required for solo-owner; classifier binds to HEAD.                                  |
+| Dismiss stale pull request approvals when new commits are pushed | on                                             | Matches the classifier's stale-dismissal check.                                         |
+| Require review from Code Owners                                  | off                                            | Not required; path-based risk policy is authoritative.                                  |
+| Required status checks                                           | `check`, `test`, `GitGuardian Security Checks` | `check` and `test` bound to GitHub Actions (app 15368); GitGuardian to its app (46505). |
+| Bypass list                                                      | empty                                          | No actor can skip the rules.                                                            |
 
 The classifier reads these through `repos/{repo}/rules/branches/main` and fails closed if:
+
 - `dismiss_stale_reviews_on_push` is missing
-- required status checks (`check`, `test`, `gitleaks`) are not bound to an app (integration_id)
+- any of `check` (app 15368), `test` (app 15368) or `GitGuardian Security Checks` (app 46505) is not a required status check bound to that app
 - Actions can-approve setting is not attested (repo variable `ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS`)
 
 ## Actions cannot approve
@@ -38,6 +39,7 @@ The classifier uses an explicit **risk policy** with deny/allow lists. Security-
 Unknown paths are manual-merge-only (default deny).
 
 ### Explicitly denied (never auto-merge):
+
 - `.github/` (all workflows and instructions)
 - `vendor/` (vendored dependencies)
 - `.github/instructions/` (review instructions)
@@ -48,24 +50,27 @@ Unknown paths are manual-merge-only (default deny).
 - Paths matching: `polic`, `secur`, `key`
 
 ### Explicitly allowed (eligible for solo-owner auto-merge after CI passes):
+
 - `docs/` (all documentation)
 - `README.md`, `CHANGELOG.md`
 - `packages/**/*.md`, `apps/**/*.md` (package/app documentation)
 
 ### Behavior:
+
 - Auto-merge is enabled only for a non-draft pull request by `jnibarger01`, from the same repository.
 - Any denied path or unclassified path disables auto-merge and requires human merge.
 - Auto-merge is bound to the classified head SHA (`--match-head-commit`). A new push cancels the classification.
-- Gitleaks is an enforceable merge prerequisite (required status check).
+- GitGuardian scanning is an enforceable merge prerequisite (required status check). Gitleaks still runs inside `check` on non-documentation pull requests.
 
 ### Distinction: Policy errors vs. ineligibility
+
 - **Policy errors** (missing protections, missing attestation, incomplete file listing) → classifier fails (exit 1), blocking the PR.
 - **Ineligibility** (draft, non-owner author, fork, denied/unclassified path) → classifier passes (exit 0), disables auto-merge, comments on PR, but does not block.
 
 ## Verifying after you apply it
 
 1. Open a docs-only test pull request from the owner account. Expect auto-merge to be enabled only after the
-   required checks pass (`check`, `test`, `gitleaks`).
+   required checks pass (`check`, `test`, `GitGuardian Security Checks`).
 2. Open a pull request that touches `.github/` and confirm the classifier disables auto-merge and comments.
 3. Confirm the rules on `main` with `gh api repos/jnibarger01/agent-control-stack/rules/branches/main` and check that
    the `pull_request` rule has `required_approving_review_count: 0`, `require_last_push_approval: false`,

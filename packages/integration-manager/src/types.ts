@@ -104,7 +104,7 @@ export interface GatePolicy {
  * Mirrors the updated classifier: it ignores every author but `jnibarger01`, and refuses to
  * auto-merge a change to the workflow or to the review instructions it enforces. A test reads that workflow and fails if
  * these defaults drift from it, because this engine must never be more permissive than the gate it reports on.
- * 
+ *
  * Solo-owner merge governance: path-based risk policy with explicit allow/deny lists.
  * Security-critical components require manual owner authorization.
  * Unknown paths are manual-merge-only (default deny).
@@ -112,13 +112,15 @@ export interface GatePolicy {
 export const DEFAULT_GATE_POLICY: GatePolicy = {
   protectedPaths: [
     ".github/workflows/jnibarger01-pr-review-merge.yml",
+    ".github/scripts/pr-merge-classifier-policy.sh",
     ".github/instructions/jnibarger01-pr-review.instructions.md"
   ],
   allowedAuthors: ["jnibarger01"],
   allowForkPullRequests: false,
   autoMergePaths: {
     allowPattern: "^docs/|^README\\.md$|^CHANGELOG\\.md$|^packages/.*\\.md$|^apps/.*\\.md$",
-    sensitivePattern: "^\\.github/|^vendor/|^\\.github/instructions/|(^|/)CODEOWNERS$|auth|credential|secret|token|oauth|sandbox|execution|gateway|relay|dispatch|lease|permission|approval|polic|secur|key"
+    sensitivePattern:
+      "^\\.github/|^vendor/|^\\.github/instructions/|(^|/)CODEOWNERS$|auth|credential|secret|token|oauth|sandbox|execution|gateway|relay|dispatch|lease|permission|approval|polic|secur|key"
   }
 };
 
