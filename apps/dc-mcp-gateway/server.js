@@ -175,8 +175,30 @@ function laneForClientResource(client, resource) {
   if (resource) return null;
   return client?.oauth_lane === 'jc' ? JC_OAUTH_LANE : client?.oauth_lane === 'dc2' && DC2_ENABLED ? DC2_OAUTH_LANE : DC_OAUTH_LANE;
 }
+const GOOGLE_CONNECTED_APPS_REDIRECT_HOSTS = new Set([
+  'oauth-redirect.googleusercontent.com',
+  'oauth-redirect-sandbox.googleusercontent.com',
+  'oauth-redirect-test.googleusercontent.com',
+]);
+
+// Gemini custom MCP assigns a per-connector callback. Permit only Google's documented
+// HTTPS hosts and /r/<id> or /a/<id> callback shape at registration time. The registered
+// URI is persisted and all later authorize/consent/token checks still require exact equality.
+function isGoogleConnectedAppsRedirectUri(uri) {
+  let parsed;
+  try { parsed = new URL(uri); } catch { return false; }
+  if (parsed.protocol !== 'https:' || !GOOGLE_CONNECTED_APPS_REDIRECT_HOSTS.has(parsed.hostname) ||
+      parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  const match = /^\/(?:r|a)\/([A-Za-z0-9_-]+)$/.exec(parsed.pathname);
+  return Boolean(match);
+}
+
+function isApprovedDc2RedirectUri(uri) {
+  return DC2_ALLOWED_REDIRECT_URIS.has(uri) || isGoogleConnectedAppsRedirectUri(uri);
+}
+
 function dc2ClientAllowed(clientId, client, redirectUri) {
-  return DC2_ALLOWED_REDIRECT_URIS.has(redirectUri) &&
+  return isApprovedDc2RedirectUri(redirectUri) && client?.redirect_uris?.includes(redirectUri) &&
     (DC2_ALLOWED_CLIENT_IDS.has(clientId) || client?.oauth_lane === 'dc2');
 }
 
@@ -593,7 +615,7 @@ async function handleRegister(req, res, body, lane = DC_OAUTH_LANE) {
   const uris = meta.redirect_uris;
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > 20 || !uris.every(isAllowedRedirectUri))
     return jsonError(res, 400, 'invalid_redirect_uri', 'redirect_uris must be 1-20 https (or loopback http) URIs without fragments or userinfo');
-  if (lane.name === 'dc2' && !uris.every((uri) => DC2_ALLOWED_REDIRECT_URIS.has(uri)))
+  if (lane.name === 'dc2' && !uris.every(isApprovedDc2RedirectUri))
     return jsonError(res, 403, 'unauthorized_client', 'redirect URI is not approved for DC2');
   const grants = meta.grant_types || ['authorization_code'];
   if (!grants.every((g) => ['authorization_code', 'refresh_token'].includes(g)))
