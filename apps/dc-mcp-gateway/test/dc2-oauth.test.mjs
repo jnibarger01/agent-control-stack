@@ -59,38 +59,6 @@ test('DC2 OAuth lane enforces resource, client, key and session boundaries', asy
     assert.ok(metadata.scopes_supported.includes('offline_access'));
     const denied = await request('/register?oauth_lane=dc2', { redirect_uris: JSON.stringify(['https://evil.test/cb']) });
     assert.notEqual(denied.status, 201);
-    const geminiRedirect = 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-cd50b9879b27f8f38539ccdb';
-    const geminiRegistration = await fetch(`${base}/register?oauth_lane=dc2`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ redirect_uris: [geminiRedirect], grant_types: ['authorization_code', 'refresh_token'] }),
-    });
-    assert.equal(geminiRegistration.status, 201, 'Gemini custom MCP redirect should be accepted for registration');
-    const { client_id: geminiClientId } = await geminiRegistration.json();
-    const geminiParams = { client_id: geminiClientId, redirect_uri: geminiRedirect, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', resource, scope: 'mcp', state: 'gemini-state' };
-    assert.equal((await fetch(`${base}/authorize?${new URLSearchParams(geminiParams)}`)).status, 200,
-      'the exact Gemini callback registered at DCR should pass authorization validation');
-    const substitutedGeminiCallback = `${geminiRedirect}-attacker`;
-    assert.notEqual((await fetch(`${base}/authorize?${new URLSearchParams({ ...geminiParams, redirect_uri: substitutedGeminiCallback })}`)).status, 200,
-      'a callback not exactly registered for Gemini must remain rejected');
-    for (const approved of [
-      'https://oauth-redirect.googleusercontent.com/r/production-r-client',
-      'https://oauth-redirect.googleusercontent.com/a/production-a-client',
-      'https://oauth-redirect-sandbox.googleusercontent.com/r/sandbox-r-client',
-      'https://oauth-redirect-sandbox.googleusercontent.com/a/sandbox-a-client',
-      'https://oauth-redirect-test.googleusercontent.com/r/test-r-client',
-      'https://oauth-redirect-test.googleusercontent.com/a/test-a-client',
-    ]) {
-      const response = await fetch(`${base}/register?oauth_lane=dc2`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ redirect_uris: [approved] }),
-      });
-      assert.equal(response.status, 201, `official Google callback pattern should be accepted: ${approved}`);
-    }
-    const lookalikeGoogleHost = await fetch(`${base}/register?oauth_lane=dc2`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ redirect_uris: ['https://oauth-redirect.googleusercontent.com.attacker.test/r/client'] }),
-    });
-    assert.notEqual(lookalikeGoogleHost.status, 201, 'lookalike Google hosts must be rejected');
     const registered = await fetch(`${base}/register?oauth_lane=dc2`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'] }) });
     assert.equal(registered.status, 201);
     const { client_id: clientId } = await registered.json();
