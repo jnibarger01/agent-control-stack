@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { saveJson } from './atomic-json.js';
 import { fetchClientMetadata, isAllowedRedirectUri, matchesRegisteredLoopback } from './cimd-guard.js';
+import { geminiCallbackAllowed } from './gemini-callbacks.js';
 import { ClientInfoCache, createClientObserver, extractClientInfo } from './client-attribution.js';
 import { localRoutingFromEnv, stripAuthorityMeta } from './jc-routing.js';
 import { managedModeFromEnv, jcModeFromEnv, identityAttribution, capabilityTransport, acsPost, isToolsCall, dcRuntimeIdentityFromState, issueRuntimeBootstrap, completeRuntimeBootstrap, injectRuntimeBootstrap } from './managed.js';
@@ -46,6 +47,9 @@ const DC2_UPSTREAM = process.env.EDGE_TEST_MODE === '1' && /^http:\/\/127\.0\.0\
 const DC2_API_KEY_FILE = process.env.DC2_API_KEY_FILE || '';
 const DC2_ALLOWED_REDIRECT_URIS = new Set((process.env.DC2_ALLOWED_REDIRECT_URIS || '').split(',').map((s) => s.trim()).filter(Boolean));
 const DC2_ALLOWED_CLIENT_IDS = new Set((process.env.DC2_ALLOWED_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean));
+// Opt-in: accept Gemini's shared redirect host on the DC2 lane (see gemini-callbacks.js).
+const DC2_GEMINI_OAUTH_CALLBACKS = process.env.DC2_GEMINI_OAUTH_CALLBACKS === '1';
+const isGeminiCallback = (uri) => geminiCallbackAllowed(uri, { enabled: DC2_GEMINI_OAUTH_CALLBACKS });
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CONSENT_PASSPHRASE = process.env.CONSENT_PASSPHRASE || '';
 const SIGNING_KEY = process.env.SIGNING_KEY || ''; // hex
@@ -155,6 +159,8 @@ const oauthMeta = (lane) => ({
   authorization_response_iss_parameter_supported: true,
   resource: lane.resource,
   service_documentation: `${PUBLIC_ORIGIN}/`,
+  // Only the DC2 lane implements revocation; other lanes must not advertise it.
+  ...(lane.name === 'dc2' ? { revocation_endpoint: oauthEndpoint('/revoke', lane), revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post'] } : {}),
 });
 const AS_META = () => oauthMeta(DC_OAUTH_LANE);
 const JC_AS_META = () => oauthMeta(JC_OAUTH_LANE);
@@ -175,31 +181,12 @@ function laneForClientResource(client, resource) {
   if (resource) return null;
   return client?.oauth_lane === 'jc' ? JC_OAUTH_LANE : client?.oauth_lane === 'dc2' && DC2_ENABLED ? DC2_OAUTH_LANE : DC_OAUTH_LANE;
 }
-const GOOGLE_CONNECTED_APPS_REDIRECT_HOSTS = new Set([
-  'oauth-redirect.googleusercontent.com',
-  'oauth-redirect-sandbox.googleusercontent.com',
-  'oauth-redirect-test.googleusercontent.com',
-]);
-
-// Gemini custom MCP assigns a per-connector callback. Permit only Google's documented
-// HTTPS hosts and /r/<id> or /a/<id> callback shape at registration time. The registered
-// URI is persisted and all later authorize/consent/token checks still require exact equality.
-function isGoogleConnectedAppsRedirectUri(uri) {
-  let parsed;
-  try { parsed = new URL(uri); } catch { return false; }
-  if (parsed.protocol !== 'https:' || !GOOGLE_CONNECTED_APPS_REDIRECT_HOSTS.has(parsed.hostname) ||
-      parsed.username || parsed.password || parsed.search || parsed.hash) return false;
-  const match = /^\/(?:r|a)\/([A-Za-z0-9_-]+)$/.exec(parsed.pathname);
-  return Boolean(match);
-}
-
-function isApprovedDc2RedirectUri(uri) {
-  return DC2_ALLOWED_REDIRECT_URIS.has(uri) || isGoogleConnectedAppsRedirectUri(uri);
-}
-
 function dc2ClientAllowed(clientId, client, redirectUri) {
-  return isApprovedDc2RedirectUri(redirectUri) && client?.redirect_uris?.includes(redirectUri) &&
-    (DC2_ALLOWED_CLIENT_IDS.has(clientId) || client?.oauth_lane === 'dc2');
+  // The exact DC2 allowlist is unchanged. The Gemini policy, when enabled, additionally accepts a
+  // Gemini-shaped URI ONLY when this client registered that exact URI -- no project substitution.
+  const approvedUri = DC2_ALLOWED_REDIRECT_URIS.has(redirectUri) ||
+    (isGeminiCallback(redirectUri) && Boolean(client?.redirect_uris?.includes(redirectUri)));
+  return approvedUri && (DC2_ALLOWED_CLIENT_IDS.has(clientId) || client?.oauth_lane === 'dc2');
 }
 
 // ---------------------------------------------------------------------------
@@ -209,7 +196,10 @@ const clientsFile = path.join(DATA_DIR, 'clients.json');
 const tokensFile = path.join(DATA_DIR, 'tokens.json');
 const loadJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const clients = loadJson(clientsFile, {});   // client_id -> {redirect_uris, scope, token_endpoint_auth_method, client_secret?}
-const refreshTokens = loadJson(tokensFile, {}); // jti -> {client_id, exp, active}
+const refreshTokens = loadJson(tokensFile, {}); // jti -> {client_id, exp, active, family, redirect_uri}
+// Families revoked through /revoke. Durable, so a restart keeps rejecting their tokens.
+const revokedFamiliesFile = path.join(DATA_DIR, 'revoked-families.json');
+const revokedFamilies = loadJson(revokedFamiliesFile, {}); // family -> {revoked_at, client_id}
 const cimdCache = new Map();                  // client_id URL -> metadata doc
 
 // ---------------------------------------------------------------------------
@@ -467,6 +457,7 @@ async function handleConsent(req, res, body, laneHint = null) {
     Buffer.from(crypto.createHash('sha256').update(CONSENT_PASSPHRASE).digest()));
   if (!passOk) return send(res, 401, denyPage('Invalid consent passphrase.'), { 'Content-Type': 'text/html; charset=utf-8' });
   const client = await resolveClient(client_id);
+  if (!client) return send(res, 400, denyPage('Invalid client/redirect.'), { 'Content-Type': 'text/html; charset=utf-8' });
   if (!client || !validRedirect(client, redirect_uri)) return send(res, 400, denyPage('Invalid client/redirect.'), { 'Content-Type': 'text/html; charset=utf-8' });
   const lane = laneHint || laneForClientResource(client, params.resource);
   if (!lane) return send(res, 400, denyPage('Unknown resource.'), { 'Content-Type': 'text/html; charset=utf-8' });
@@ -496,15 +487,26 @@ const isPkceChallenge = (v) => typeof v === 'string' && /^[A-Za-z0-9\-_]{43}$/.t
 const codes = new Map();
 setInterval(() => { const t = now(); for (const [c, g] of codes) if (g.exp < t) codes.delete(c); }, 60_000);
 
-function issueTokens(grant, lane = DC_OAUTH_LANE, family = randId().slice(0, 12)) {
+function issueTokens(grant, lane = DC_OAUTH_LANE, family = randId().slice(0, 12), { stableRefresh = null } = {}) {
   const t = now();
   const jti = randId();
   const access = signJwt({
     iss: lane.issuer, sub: 'jacen', aud: lane.resource, client_id: grant.client_id,
-    scope: grant.scope, iat: t, exp: t + ACCESS_TTL_S, jti,
+    scope: grant.scope, iat: t, exp: t + ACCESS_TTL_S, jti, family,
   });
+  // Persistent linking (Google Connected Apps): for the Gemini callback only, keep the same
+  // refresh token and slide its expiry instead of rotating. Every other client rotates strictly.
+  if (stableRefresh && refreshTokens[stableRefresh]) {
+    refreshTokens[stableRefresh].exp = t + REFRESH_TTL_S;
+    saveJson(tokensFile, refreshTokens);
+    return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: stableRefresh, scope: grant.scope };
+  }
   const rjti = randId();
-  refreshTokens[rjti] = { client_id: grant.client_id, scope: grant.scope, resource: lane.resource, issuer: lane.issuer, exp: t + REFRESH_TTL_S, active: true, family };
+  refreshTokens[rjti] = {
+    client_id: grant.client_id, scope: grant.scope, resource: lane.resource, issuer: lane.issuer,
+    exp: t + REFRESH_TTL_S, active: true, family,
+    ...(typeof grant.redirect_uri === 'string' ? { redirect_uri: grant.redirect_uri } : {}),
+  };
   saveJson(tokensFile, refreshTokens);
   return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: rjti, scope: grant.scope };
 }
@@ -589,17 +591,160 @@ async function handleToken(req, res, body, laneHint = null) {
     if (!lane || (laneHint && (lane.resource !== laneHint.resource || lane.issuer !== laneHint.issuer)))
       return jsonError(res, 400, 'invalid_target', 'refresh token belongs to a different OAuth lane');
     if (resource && resource !== lane.resource) return jsonError(res, 400, 'invalid_target', 'resource mismatch');
-    if (lane.name === 'dc2' && !refreshClient?.redirect_uris?.some((uri) => dc2ClientAllowed(rec.client_id, refreshClient, uri)))
-      return jsonError(res, 403, 'unauthorized_client', 'client is not approved for DC2');
+    // Authorize against the redirect the grant was actually issued to, never any other URI the
+    // client happens to have registered. Legacy records (issued before redirect_uri was stored)
+    // are accepted ONLY through the static DC2 allowlist -- never through the Gemini shape.
+    if (lane.name === 'dc2') {
+      const grantRedirect = rec.redirect_uri;
+      const approved = typeof grantRedirect === 'string'
+        ? dc2ClientAllowed(rec.client_id, refreshClient, grantRedirect)
+        : (DC2_ALLOWED_CLIENT_IDS.has(rec.client_id) || refreshClient?.oauth_lane === 'dc2') &&
+          Array.isArray(refreshClient?.redirect_uris) && refreshClient.redirect_uris.length > 0 &&
+          refreshClient.redirect_uris.every((uri) => DC2_ALLOWED_REDIRECT_URIS.has(uri));
+      if (!approved) return jsonError(res, 403, 'unauthorized_client', 'client is not approved for DC2');
+    }
+    if (rec.family && Object.hasOwn(revokedFamilies, rec.family))
+      return jsonError(res, 400, 'invalid_grant', 'invalid refresh token');
+    // Google Persistent Linking: a Gemini callback grant keeps its refresh token, with a slid
+    // expiry. Rotation and reuse detection stay strict for every other client and lane.
+    const stable = lane.name === 'dc2' && isGeminiCallback(rec.redirect_uri) ? refresh_token : null;
+    if (stable) {
+      const t = issueTokens({ client_id: rec.client_id, scope: rec.scope, redirect_uri: rec.redirect_uri }, lane, rec.family, { stableRefresh: stable });
+      reportAuth(lane.name, { clientId: rec.client_id, subject: 'jacen' }, 'refreshed', undefined, isoFromSec(refreshTokens[t.refresh_token].exp), rec.family);
+      return send(res, 200, t, { 'Cache-Control': 'no-store', 'Pragma': 'no-cache' });
+    }
     rec.active = false;
     rec.rotatedAt = now();
-    const t = issueTokens({ client_id: rec.client_id, scope: rec.scope }, lane, rec.family);
+    const t = issueTokens({ client_id: rec.client_id, scope: rec.scope, redirect_uri: rec.redirect_uri }, lane, rec.family);
     rec.successor = t.refresh_token;
     saveJson(tokensFile, refreshTokens);
     reportAuth(lane.name, { clientId: rec.client_id, subject: 'jacen' }, 'refreshed', undefined, isoFromSec(refreshTokens[t.refresh_token].exp), rec.family);
     return send(res, 200, t, { 'Cache-Control': 'no-store', 'Pragma': 'no-cache' });
   }
   return jsonError(res, 400, 'unsupported_grant_type', 'supported: authorization_code, refresh_token');
+}
+
+/**
+ * Verifies a DC2 access token for the revocation endpoint. Signature, issuer, audience, client and
+ * family must be valid; expiry is deliberately NOT required, because Google may unlink after the
+ * access token expired. Anything invalid is indistinguishable from an unknown token to the caller.
+ */
+function verifyDc2AccessForRevocation(token) {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [h, p, sig] = parts;
+  try {
+    const expected = crypto.createHmac('sha256', SIGNING_KEY).update(`${h}.${p}`).digest('base64url');
+    const a = Buffer.from(sig); const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const payload = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
+    if (!payload || typeof payload !== 'object') return null;
+    if (payload.iss !== DC2_ISSUER) return null;
+    const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    if (!aud.includes(DC2_RESOURCE)) return null;
+    if (typeof payload.client_id !== 'string' || payload.client_id.length === 0) return null;
+    if (typeof payload.family !== 'string' || payload.family.length === 0) return null;
+    if (typeof payload.exp !== 'number') return null;
+    return { family: payload.family, clientId: payload.client_id };
+  } catch { return null; }
+}
+
+/**
+ * Best-effort upstream cleanup for revoked sessions. Bounded and fire-and-forget: the gateway
+ * mappings are already removed, so access is denied even if this fails. The DC2 key policy is the
+ * same one the proxy uses, and nothing is logged.
+ */
+function deleteUpstreamSessions(sessionIds) {
+  let key;
+  try { key = dc2ApiKey(); } catch { return; }
+  // DC2 sessions live on the DC2 upstream, not the legacy lane's upstream.
+  const upstream = new URL(DC2_UPSTREAM);
+  for (const sid of sessionIds.slice(0, 32)) {
+    try {
+      const r = http.request({
+        protocol: upstream.protocol, hostname: upstream.hostname,
+        port: upstream.port || (upstream.protocol === 'https:' ? 443 : 80),
+        path: '/mcp', method: 'DELETE',
+        headers: { host: upstream.host, 'x-api-key': key, 'mcp-session-id': sid, connection: 'close' },
+        timeout: 2000,
+      }, (ur) => ur.resume());
+      r.on('error', () => {});
+      r.on('timeout', () => r.destroy());
+      r.end();
+    } catch { /* best effort */ }
+  }
+}
+
+/**
+ * Revokes the DC2 grant family of one presented refresh or access token.
+ * Always answers 200 for an unknown, foreign or already-revoked token (no token oracle) once the
+ * client is authenticated. Only the DC2 lane is served.
+ */
+async function handleRevoke(res, body) {
+  const p = Object.fromEntries(new URLSearchParams(body.toString('utf8')).entries());
+  const { client_id, client_secret, token } = p;
+  const client = client_id ? clients[client_id] : undefined;
+  const clientApproved = client && (client.oauth_lane === 'dc2' || DC2_ALLOWED_CLIENT_IDS.has(client_id));
+  if (!client || !clientApproved) return jsonError(res, 401, 'invalid_client', 'client authentication failed');
+  if (client.token_endpoint_auth_method !== 'none') {
+    if (typeof client_secret !== 'string' || !equalSecrets(client_secret, client.client_secret || '')) {
+      return jsonError(res, 401, 'invalid_client', 'client authentication failed');
+    }
+  }
+  if (typeof token !== 'string' || token.length === 0) return send(res, 200, {}, { 'Cache-Control': 'no-store' });
+
+  let family = null;
+  let tokenClient = null;
+  const parts = token.split('.');
+  if (parts.length === 3) {
+    // Access token: signature, issuer, resource, client and family are verified; expiry is not
+    // required so an unlink after expiry still revokes the family.
+    const verified = verifyDc2AccessForRevocation(token);
+    if (verified) { family = verified.family; tokenClient = verified.clientId; }
+  } else if (Object.hasOwn(refreshTokens, token)) {
+    const rec = refreshTokens[token];
+    if (rec.resource === DC2_RESOURCE && rec.issuer === DC2_ISSUER) { family = rec.family ?? null; tokenClient = rec.client_id; }
+  }
+  // A token of another client or lane is answered exactly like an unknown one.
+  if (!family || tokenClient !== client_id) return send(res, 200, {}, { 'Cache-Control': 'no-store' });
+
+  if (!Object.hasOwn(revokedFamilies, family)) {
+    revokedFamilies[family] = { revoked_at: now(), client_id };
+    try {
+      saveJson(revokedFamiliesFile, revokedFamilies);
+    } catch {
+      // The deny-list is the authoritative revocation state: no success until it is durable.
+      // Google retries on 503 (per its unlink guidance). No token or secret is logged.
+      delete revokedFamilies[family];
+      return send(res, 503, { error: 'temporarily_unavailable' }, { 'Retry-After': '5', 'Cache-Control': 'no-store' });
+    }
+  }
+  // Every record of the family is explicitly revoked, including rotated predecessors and successors.
+  let changed = false;
+  for (const rec of Object.values(refreshTokens)) {
+    if (rec.family !== family) continue;
+    if (rec.revoked !== true || rec.active !== false || rec.revokedAt === undefined) {
+      rec.revoked = true; rec.active = false; rec.revokedAt ??= now(); changed = true;
+    }
+  }
+  if (changed) {
+    try {
+      saveJson(tokensFile, refreshTokens);
+    } catch {
+      // The family deny-list is durable and already blocks both access and refresh tokens.
+      console.warn('[revoke] family deny-list persisted; refresh record update failed');
+    }
+  }
+  // Remove the gateway mappings first: access is denied even if the upstream cleanup fails.
+  const revokedSessions = [];
+  for (const [sid, fam] of dc2SessionFamily) {
+    if (fam !== family) continue;
+    revokedSessions.push(sid);
+    dc2SessionFamily.delete(sid);
+    dc2Sessions.delete(sid);
+  }
+  deleteUpstreamSessions(revokedSessions);
+  return send(res, 200, {}, { 'Cache-Control': 'no-store' });
 }
 
 // Dynamic client registration is unauthenticated; bound its rate so a flood cannot starve /mcp (each write is a full, fsynced rewrite).
@@ -615,7 +760,7 @@ async function handleRegister(req, res, body, lane = DC_OAUTH_LANE) {
   const uris = meta.redirect_uris;
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > 20 || !uris.every(isAllowedRedirectUri))
     return jsonError(res, 400, 'invalid_redirect_uri', 'redirect_uris must be 1-20 https (or loopback http) URIs without fragments or userinfo');
-  if (lane.name === 'dc2' && !uris.every(isApprovedDc2RedirectUri))
+  if (lane.name === 'dc2' && !uris.every((uri) => DC2_ALLOWED_REDIRECT_URIS.has(uri) || isGeminiCallback(uri)))
     return jsonError(res, 403, 'unauthorized_client', 'redirect URI is not approved for DC2');
   const grants = meta.grant_types || ['authorization_code'];
   if (!grants.every((g) => ['authorization_code', 'refresh_token'].includes(g)))
@@ -648,7 +793,12 @@ const JC_CHALLENGE = () => 'Bearer resource_metadata="' + ISSUER + '/.well-known
 const DC2_CHALLENGE = () => 'Bearer resource_metadata="' + ISSUER + '/.well-known/oauth-protected-resource/dc2/mcp", scope="mcp"';
 
 function checkAuthDetailed(req, expectedResource = RESOURCE, expectedIssuer = ISSUER) {
-  return classifyBearer(req.headers['authorization'] || '', { signingKey: SIGNING_KEY, issuer: expectedIssuer, resource: expectedResource, nowSec: now() });
+  const classified = classifyBearer(req.headers['authorization'] || '', { signingKey: SIGNING_KEY, issuer: expectedIssuer, resource: expectedResource, nowSec: now() });
+  // The family claim is only trusted after the signature, issuer and resource verified.
+  if (classified.ok && typeof classified.payload.family === 'string' && Object.hasOwn(revokedFamilies, classified.payload.family)) {
+    return { ok: false, reason: 'revoked', clientId: classified.payload.client_id };
+  }
+  return classified;
 }
 /** 401 (or 403 for a missing scope) with the right RFC 6750 challenge; reports an attributable rejection (verified signature only). */
 function rejectBearer(res, laneName, result, baseChallenge) {
@@ -664,6 +814,8 @@ function rejectBearer(res, laneName, result, baseChallenge) {
 // ---------------------------------------------------------------------------
 const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'authorization', 'content-length', 'expect', 'x-api-key']);
 const dc2Sessions = new Map();
+// mcp-session-id -> family, for family-scoped revocation of live DC2 sessions.
+const dc2SessionFamily = new Map();
 function dc2ApiKey() {
   const stat = fs.statSync(DC2_API_KEY_FILE);
   if (!stat.isFile() || (stat.mode & 0o077) !== 0) throw new Error('DC2 API key file must be a private regular file');
@@ -689,6 +841,18 @@ function proxyMcp(req, res, bodyBuf, auth, target = { base: UPSTREAM, pathname: 
     if (session && dc2Sessions.get(session) !== `${auth.sub}:${auth.client_id}`) {
       return send(res, 403, { error: 'session_owner_mismatch' });
     }
+    // Family isolation with legacy compatibility. A session with a recorded family requires
+    // the exact token family. A legacy session (pre-deploy, no family) is adopted by the first
+    // valid family-bearing token of the same owner. A family-less token never uses a family session.
+    if (session) {
+      const sessionFamily = dc2SessionFamily.get(session);
+      const tokenFamily = typeof auth.family === 'string' ? auth.family : null;
+      if (sessionFamily !== undefined) {
+        if (tokenFamily === null || tokenFamily !== sessionFamily) return send(res, 403, { error: 'session_family_mismatch' });
+      } else if (tokenFamily !== null) {
+        dc2SessionFamily.set(session, tokenFamily);
+      }
+    }
     try { headers['x-api-key'] = dc2ApiKey(); }
     catch { return send(res, 503, { error: 'dc2_credential_unavailable' }); }
   }
@@ -706,9 +870,11 @@ function proxyMcp(req, res, bodyBuf, auth, target = { base: UPSTREAM, pathname: 
   headers.host = upstream.host;
   const opts = { protocol: upstream.protocol, hostname: upstream.hostname, port: upstream.port || (upstream.protocol === 'https:' ? 443 : 80), path: url.pathname + url.search, method: req.method, headers };
   const ureq = http.request(opts, (ures) => {
-    if (target.dc2 && typeof ures.headers['mcp-session-id'] === 'string')
+    if (target.dc2 && typeof ures.headers['mcp-session-id'] === 'string' && ures.headers['mcp-session-id']) {
       dc2Sessions.set(ures.headers['mcp-session-id'], `${auth.sub}:${auth.client_id}`);
-    if (target.dc2 && req.method === 'DELETE' && req.headers['mcp-session-id']) dc2Sessions.delete(req.headers['mcp-session-id']);
+      if (typeof auth.family === 'string') dc2SessionFamily.set(ures.headers['mcp-session-id'], auth.family);
+    }
+    if (target.dc2 && req.method === 'DELETE' && req.headers['mcp-session-id']) { dc2Sessions.delete(req.headers['mcp-session-id']); dc2SessionFamily.delete(req.headers['mcp-session-id']); }
     const out = {};
     for (const [k, v] of Object.entries(ures.headers)) if (!HOP.has(k.toLowerCase())) out[k] = v;
     res.writeHead(ures.statusCode || 502, out);
@@ -962,6 +1128,14 @@ const server = http.createServer(async (req, res) => {
       if (q.oauth_lane && !['dc', ...(JC.enabled ? ['jc'] : []), ...(DC2_ENABLED ? ['dc2'] : [])].includes(q.oauth_lane)) return jsonError(res, 400, 'invalid_target', 'unknown OAuth lane');
       const lane = JC.enabled && q.oauth_lane === 'jc' ? JC_OAUTH_LANE : DC2_ENABLED && q.oauth_lane === 'dc2' ? DC2_OAUTH_LANE : null;
       await handleToken(req, res, body, lane); log('POST', '/token', res.statusCode); return;
+    }
+    if (pathName === '/revoke' && req.method === 'POST') {
+      const body = await readBody(req);
+      const q = parseQuery(req.url);
+      // Revocation is a DC2-lane endpoint only.
+      if (q.oauth_lane !== 'dc2' || !DC2_ENABLED) return jsonError(res, 404, 'not_found', 'no such route');
+      await handleRevoke(res, body);
+      log('POST', '/revoke', res.statusCode); return;
     }
     if (pathName === '/register' && req.method === 'POST') {
       const body = await readBody(req);
