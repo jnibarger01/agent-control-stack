@@ -70,6 +70,13 @@ function refused(overrides, reason) {
   assert.match(run.stderr, reason);
 }
 
+function refusedFrom(entrypoint, overrides, reason) {
+  const run = spawnSync(process.execPath, [entrypoint], { env: env({ BRIDGE_PORT: '0', ...overrides }), encoding: 'utf8', timeout: 10_000 });
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stderr, /JC_REQUIRE_INSTALLED_RELEASE=1 but the runtime is not a pinned release/);
+  assert.match(run.stderr, reason);
+}
+
 function attestation(sub) {
   const iat = Math.floor(Date.now() / 1000);
   const body = Buffer.from(JSON.stringify({ sub, client_id: 'pin-test', jti: `j${iat}`, iat, exp: iat + 60 })).toString('base64url');
@@ -125,6 +132,47 @@ test('the pinned installed release starts, reports its identity and becomes read
   assert.equal(jcBridgeReady(after), true, JSON.stringify(after));
 });
 
+test('the bundled bridge accepts a pinned release outside a source checkout', async (t) => {
+  const listener = net.createServer().listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  let output = '';
+  const child = spawn(process.execPath, [path.join(release, 'dist', 'bridge.mjs')], {
+    env: env({ BRIDGE_PORT: String(port) }), stdio: ['ignore', 'pipe', 'pipe']
+  });
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { output += chunk; });
+  t.after(async () => {
+    if (child.exitCode === null) {
+      const exit = once(child, 'exit');
+      child.kill();
+      await exit;
+    }
+  });
+  let authority;
+  for (let i = 0; i < 100 && !authority?.bridge?.upstreamStarted; i += 1) {
+    try { authority = await (await fetch(`http://127.0.0.1:${port}/authority`)).json(); }
+    catch { /* not listening yet */ }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.ok(authority, output);
+  assert.equal(authority.runtime.installedRelease.realDir, fs.realpathSync(release));
+  const init = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-dc-agent': 'operator', 'x-dc-attestation': attestation('operator') },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bundled-pin-test', version: '1' } } }),
+  });
+  assert.equal(init.status, 200, output);
+  assert.match(await init.text(), /"name":"jace-commander"/);
+  let after;
+  for (let i = 0; i < 100 && !jcBridgeReady(after); i += 1) {
+    after = await (await fetch(`http://127.0.0.1:${port}/authority`)).json();
+    if (!jcBridgeReady(after)) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(jcBridgeReady(after), true, JSON.stringify(after));
+});
+
 test('refuses the development checkout', () => refused({ JC_RUNTIME_DIR: app }, /not an installed release/));
 test('refuses a writable release', () => refused({ JC_RUNTIME_DIR: writable }, /is writable/));
 test('refuses when JC_RUNTIME_DIR is unset (no fallback to the checkout)', () => refused({ JC_RUNTIME_DIR: undefined }, /JC_RUNTIME_DIR is not set/));
@@ -135,6 +183,8 @@ test('refuses a release staged inside the development checkout', () => {
     fs.cpSync(release, path.join(inside, 'r'), { recursive: true, verbatimSymlinks: true });
     spawnSync('chmod', ['-R', 'a-w', path.join(inside, 'r')]);
     refused({ JC_RUNTIME_DIR: path.join(inside, 'r') }, /inside the development checkout/);
+    refusedFrom(path.join(inside, 'r', 'dist', 'bridge.mjs'),
+      { JC_RUNTIME_DIR: path.join(inside, 'r') }, /inside the development checkout/);
   } finally {
     spawnSync('chmod', ['-R', 'u+w', inside]);
     fs.rmSync(inside, { recursive: true, force: true });

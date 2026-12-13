@@ -23,6 +23,11 @@ export default defineConfig({
     }
   },
   test: {
+    // Keep SQLite-heavy integration suites responsive on large-core hosts;
+    // unconstrained worker fan-out starves child-process fixtures and makes
+    // the 5s default expire before their assertions run.
+    maxWorkers: 4,
+    testTimeout: 15_000,
     include: [
       "packages/**/*.test.ts",
       "apps/**/*.test.ts",

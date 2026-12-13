@@ -40,7 +40,9 @@ export const GATED_ARGS: Readonly<Record<string, Record<string, unknown>>> = {
   git_add: { repo: "/srv/work/repo", paths: ["README.md", "src/index.ts"] },
   git_commit: { repo: "/srv/work/repo", message: "docs: update readme" },
   git_fetch: { repo: "/srv/work/repo", remote: "origin" },
-  git_push: { repo: "/srv/work/repo", remote: "origin", branch: "main", expectedHead: HEAD }
+  git_push: { repo: "/srv/work/repo", remote: "origin", branch: "main", expectedHead: HEAD },
+  herdr_prompt: { terminal: "t1", text: "continue", wait: true },
+  herdr_orchestrate: { task: "review the diff", agent: "pi", model: "openai/gpt-5", cwd: "/srv/work" }
 };
 
 /** The fields each tool's approval summary must show the approver. */
@@ -60,7 +62,20 @@ export const SUMMARY_FIELDS: Readonly<Record<string, Record<string, unknown>>> =
   git_add: { repo: "/srv/work/repo", paths: ["README.md", "src/index.ts"] },
   git_commit: { repo: "/srv/work/repo", message: "docs: update readme" },
   git_fetch: { repo: "/srv/work/repo", remote: "origin" },
-  git_push: { repo: "/srv/work/repo", remote: "origin", branch: "main", expectedHead: HEAD }
+  git_push: { repo: "/srv/work/repo", remote: "origin", branch: "main", expectedHead: HEAD },
+  herdr_prompt: {
+    terminal: "t1",
+    inputBytes: 8,
+    inputSha256: "e256ee8e7aff6957a781d8328f0f68e26996564c81fa458da59fbca2305138ad",
+    wait: true
+  },
+  herdr_orchestrate: {
+    agent: "pi",
+    model: "openai/gpt-5",
+    taskBytes: 15,
+    taskSha256: "8af10fb382daed707a8c8400787f0720133afd068aeb06bf336baa76f2cb8f41",
+    cwd: "/srv/work"
+  }
 };
 
 export const GATED = jcToolContracts()

@@ -910,13 +910,7 @@ export function createWorkItemTools(store: WorkItemStore, policy: PolicyEngine) 
     },
     "work_item.release"(input: unknown): { ok: boolean; message: string } {
       const parsed = workItemReleaseInputSchema.parse(input);
-      const workItem = store.get(parsed.id);
-      if (!workItem) throw new ControlStackError(`work item ${parsed.id} not found`, "NOT_FOUND");
-      // Transition work item back to pending_policy (releases any claim)
-      store.transition(parsed.id, "pending_policy", {
-        actor: parsed.workerId,
-        requestHash: parsed.leaseToken
-      } as any);
+      store.releaseWorkItemClaim({ workItemId: parsed.id, workerId: parsed.workerId, leaseToken: parsed.leaseToken });
       return { ok: true, message: "Claim released, work item returned to pending_policy" };
     },
     "actor.register"(input: unknown): { id: string; actorType: string; displayName: string; createdAt: string } {

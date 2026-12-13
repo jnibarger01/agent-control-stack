@@ -72,11 +72,11 @@ const refused = (result, expected) => {
 
 const file = path.join(root, "note.txt");
 
-await test("tools/list is exactly the manifest (36 tools, no list_sessions alias)", async () => {
+await test('tools/list is exactly the manifest (47 tools, no list_sessions alias)', async () => {
   const tools = await client.listTools();
   assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), JC_MANIFEST.tools.map((tool) => tool.name).sort());
-  assert.equal(tools.tools.length, 43);
-  assert.ok(!tools.tools.some((tool) => tool.name === "list_sessions"));
+  assert.equal(tools.tools.length, 47);
+  assert.ok(!tools.tools.some((tool) => tool.name === 'list_sessions'));
 });
 
 await test("write_file writes inside a root and refuses outside, without a capability, and without approval", async () => {
@@ -276,8 +276,8 @@ await test("jc_doctor reports manifest/handler parity, verifier, served path, an
   const doctor = await call("jc_doctor", {});
   okResult(doctor);
   const report = doctor.structuredContent;
-  assert.equal(report.toolCount, 43);
-  assert.equal(report.liveHandlerCount, 43);
+  assert.equal(report.toolCount, 47);
+  assert.equal(report.liveHandlerCount, 47);
   const check = (name) => report.checks.find((item) => item.name === name);
   assert.equal(check("manifest").ok, true);
   assert.equal(check("capability verification").ok, true);

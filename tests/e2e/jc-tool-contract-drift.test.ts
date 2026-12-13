@@ -42,14 +42,25 @@ import {
   JC_CAPABILITY_VERSION,
   JC_SCOPES,
   jcMcpToolDescriptors,
+  JC_TOOL_ARGUMENT_SCHEMAS,
   jcPortableManifest,
   jcToolContracts
 } from "@agent-control-stack/jc-tool-manifest";
 import { applyControlPlaneMigrations } from "@agent-control-stack/shared";
-import { JC_GENERATED_MANIFEST_PATH, renderJcGeneratedManifest } from "../../scripts/jc-tool-manifest.ts";
+import {
+  JC_GENERATED_HERDR_ARGUMENTS_PATHS,
+  JC_GENERATED_MANIFEST_PATHS,
+  JC_HERDR_ARGUMENTS_SOURCE_PATH,
+  renderJcGeneratedHerdrArguments,
+  renderJcGeneratedManifest
+} from "../../scripts/jc-tool-manifest.ts";
+import { validateJcHerdrArguments as appValidateHerdr } from "../../apps/jace-commander/src/herdr-arguments.generated.ts";
+import { validateJcHerdrArguments as vendorValidateHerdr } from "../../vendor/desktop-commander/src/jace-commander/herdr-arguments.generated.ts";
+import { JC_MANIFEST as VENDOR_JC_MANIFEST } from "../../vendor/desktop-commander/src/jace-commander/manifest.generated.ts";
 import { JC_MANIFEST } from "../../apps/jace-commander/src/manifest.generated.ts";
 import { CLI_COMMANDS } from "../../apps/jace-commander/src/cli-commands.ts";
 import { JC_PROVIDERS, jcProviderOf } from "../../apps/jace-commander/src/providers.ts";
+import * as jcAppAuthorizers from "../../apps/jace-commander/src/authorizers.ts";
 // @ts-expect-error plain-JS edge module (no type declarations)
 import { JC_TOOL_PROVIDERS as EDGE_TOOL_PROVIDERS } from "../../apps/dc-mcp-gateway/jc-routing.js";
 import { isCredentialPath } from "../../apps/jace-commander/src/credential-paths.ts";
@@ -90,6 +101,7 @@ function mint(
     workItemId: "wi-drift-1",
     attemptId: "att-drift-1",
     leaseId: "lease-drift-1",
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     workerId: "worker-drift-1",
     planHash: randomBytes(32).toString("hex"),
     inputHash: randomBytes(32).toString("hex"),
@@ -134,9 +146,15 @@ describe("jc-tool-manifest drift gate", () => {
   });
 
   it("the edge's tool->provider map is identical to Jace Commander's provider registry (ADR 0026)", () => {
-    const registry = Object.fromEntries(JC_PROVIDERS.flatMap((provider) => provider.tools.map((tool) => [tool, provider.id])));
+    const registry = Object.fromEntries(
+      JC_PROVIDERS.flatMap((provider) => provider.tools.map((tool) => [tool, provider.id]))
+    );
     expect(EDGE_TOOL_PROVIDERS).toEqual(registry);
-    expect(Object.keys(EDGE_TOOL_PROVIDERS).sort()).toEqual(jcToolContracts().map((tool: { name: string }) => tool.name).sort());
+    expect(Object.keys(EDGE_TOOL_PROVIDERS).sort()).toEqual(
+      jcToolContracts()
+        .map((tool: { name: string }) => tool.name)
+        .sort()
+    );
     for (const name of Object.keys(EDGE_TOOL_PROVIDERS)) expect(jcProviderOf(name)).toBe(EDGE_TOOL_PROVIDERS[name]);
   });
 
@@ -165,10 +183,65 @@ describe("jc-tool-manifest drift gate", () => {
     expect(new Set(Object.keys(jcContract.JC_TOOL_POLICIES))).toEqual(manifestNames);
   });
 
-  it("Jace Commander's generated manifest is byte-identical to the generator output (npm run jc-contracts:generate)", () => {
-    const onDisk = readFileSync(new URL(`../../${JC_GENERATED_MANIFEST_PATH}`, import.meta.url), "utf8");
-    expect(onDisk).toBe(renderJcGeneratedManifest());
+  it("both generated manifests are byte-identical to the generator output (npm run jc-contracts:generate)", () => {
+    for (const [index, path] of JC_GENERATED_MANIFEST_PATHS.entries()) {
+      const onDisk = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+      expect(onDisk, path).toBe(renderJcGeneratedManifest(index === 1));
+    }
     expect(JC_MANIFEST).toEqual(jcPortableManifest());
+  });
+
+  it("keeps the vendor runtime's herdr rows identical to the canonical ACS manifest", () => {
+    expect(VENDOR_JC_MANIFEST.tools.filter((tool) => tool.name.startsWith("herdr_"))).toEqual(
+      jcPortableManifest().tools.filter((tool) => tool.name.startsWith("herdr_"))
+    );
+  });
+
+  it("both runtimes embed the canonical herdr argument validator byte-for-byte (npm run jc-contracts:generate)", () => {
+    const source = readFileSync(new URL(`../../${JC_HERDR_ARGUMENTS_SOURCE_PATH}`, import.meta.url), "utf8");
+    for (const generated of JC_GENERATED_HERDR_ARGUMENTS_PATHS) {
+      expect(readFileSync(new URL(`../../${generated}`, import.meta.url), "utf8")).toBe(
+        renderJcGeneratedHerdrArguments(source)
+      );
+    }
+  });
+
+  it("ACS's argument schemas and both runtimes accept and reject exactly the same herdr arguments", () => {
+    const corpus: Array<[string, unknown]> = [
+      ["herdr_status", {}],
+      ["herdr_status", { extra: 1 }],
+      ["herdr_terminals", { all: true }],
+      ["herdr_terminals", { all: "yes" }],
+      ["herdr_read", { terminal: "machine/t1", lines: 0 }],
+      ["herdr_read", { terminal: "t1", lines: 2001 }],
+      ["herdr_read", { terminal: "t1; touch /tmp/x" }],
+      ["herdr_read", { terminal: "t1", lines: 1.5 }],
+      ["herdr_prompt", { terminal: "t1", text: "go", wait: true, timeoutMs: 600000 }],
+      ["herdr_prompt", { terminal: "t1", text: "go", timeoutMs: 999 }],
+      ["herdr_prompt", { terminal: "t1", text: "a\u0000b" }],
+      ["herdr_prompt", { terminal: "t1", text: "x".repeat(8001) }],
+      ["herdr_prompt", { terminal: "t1", text: "" }],
+      ["herdr_orchestrate", { task: "review", agent: "codex", model: "openai/gpt-5", name: "jc-1", cwd: "/w" }],
+      ["herdr_orchestrate", { task: "review", agent: "pi" }],
+      ["herdr_orchestrate", { task: "review", agent: "bash" }],
+      ["herdr_orchestrate", { task: "review", cwd: "relative" }],
+      ["herdr_orchestrate", { task: "review", parent: "t1", noParent: true }],
+      ["herdr_orchestrate", { task: "review", cwd: "/w", parent: "t1", noParent: false, outliveParent: true }],
+      ["herdr_orchestrate", { task: "review", name: "Upper" }],
+      ["herdr_read", null],
+      ["herdr_read", ["t1"]]
+    ];
+    const schemas = JC_TOOL_ARGUMENT_SCHEMAS as Readonly<
+      Record<string, { safeParse(value: unknown): { success: boolean } }>
+    >;
+    let accepted = 0;
+    for (const [name, args] of corpus) {
+      const canonical = schemas[name]!.safeParse(args).success;
+      expect(appValidateHerdr(name, args) !== undefined, `${name} ${JSON.stringify(args)} (app)`).toBe(canonical);
+      expect(vendorValidateHerdr(name, args) !== undefined, `${name} ${JSON.stringify(args)} (vendor)`).toBe(canonical);
+      if (canonical) accepted += 1;
+    }
+    expect(accepted).toBe(6);
   });
 
   it("the CLI command table implements exactly the manifest's CLI verbs, each bound to its tool", () => {
@@ -294,6 +367,95 @@ describe("jc-tool-manifest drift gate", () => {
       const v = verifier(publicKey);
       v.verify("jc_status", {}, capability);
       expect(() => v.verify("jc_status", {}, capability)).toThrow(/JC_CAPABILITY_NONCE_REPLAY/);
+    });
+
+    describe("Herdr tools require a verified ACS capability", () => {
+      const herdrNames = ["herdr_status", "herdr_terminals", "herdr_read", "herdr_prompt", "herdr_orchestrate"];
+
+      it("refuses standalone authorization and rejects local table overrides", () => {
+        const authorizers = jcAppAuthorizers;
+        for (const name of herdrNames) {
+          expect(authorizers.jcStandaloneToolAllowed(name)).toBe(false);
+          expect(authorizers.createAuthorizerResolver("standalone").resolve(name)!.authorizer).toBe("refused");
+          expect(authorizers.createAuthorizerResolver("local").resolve(name)!.authorizer).toBe("acs-capability");
+          expect(() => authorizers.validateAuthorizerTable({ default: "local", tools: { [name]: "local" } })).toThrow(
+            /requires an acs-capability authorizer/
+          );
+        }
+      });
+
+      it("rejects missing, invalid, expired, mismatched and replayed capabilities", () => {
+        const { privateKey, publicKey } = keys();
+        const args = { terminal: "t1" };
+        const capability = mint(privateKey, "herdr_read", args);
+        expect(() => verifier(publicKey).verify("herdr_read", args, undefined)).toThrow(/JC_CAPABILITY_MISSING/);
+        expect(() =>
+          verifier(publicKey).verify("herdr_read", args, {
+            ...capability,
+            signature: randomBytes(64).toString("base64url")
+          })
+        ).toThrow(/JC_CAPABILITY_SIGNATURE_INVALID/);
+        const expired = mint(privateKey, "herdr_read", args, {
+          expiresAt: new Date(Date.now() - 60_000).toISOString()
+        });
+        expect(() => verifier(publicKey).verify("herdr_read", args, expired)).toThrow(/JC_CAPABILITY_TIME_INVALID/);
+        expect(() => verifier(publicKey).verify("herdr_terminals", {}, capability)).toThrow(
+          /JC_CAPABILITY_TOOL_MISMATCH/
+        );
+        expect(() => verifier(publicKey).verify("herdr_read", { terminal: "t2" }, capability)).toThrow(
+          /JC_CAPABILITY_ARGUMENTS_MISMATCH/
+        );
+        const v = verifier(publicKey);
+        v.verify("herdr_read", args, capability);
+        expect(() => v.verify("herdr_read", args, capability)).toThrow(/JC_CAPABILITY_NONCE_REPLAY/);
+      });
+
+      it("binds prompt and orchestrate capabilities to their exact tool and arguments", () => {
+        const { privateKey, publicKey } = keys();
+        const promptArgs = { terminal: "t1", text: "continue" };
+        const capability = mint(privateKey, "herdr_prompt", promptArgs);
+        const v = verifier(publicKey);
+        v.verify("herdr_prompt", promptArgs, capability);
+        expect(() => v.verify("herdr_orchestrate", { task: "continue" }, capability)).toThrow(
+          /JC_CAPABILITY_TOOL_MISMATCH/
+        );
+        expect(() => v.verify("herdr_prompt", { ...promptArgs, wait: true }, capability)).toThrow(
+          /JC_CAPABILITY_ARGUMENTS_MISMATCH/
+        );
+        const orchestrateArgs = { task: "review the diff", agent: "pi" as const, model: "openai/gpt-5", cwd: "/tmp/work" };
+        const orchestrateCapability = mint(privateKey, "herdr_orchestrate", orchestrateArgs);
+        expect(() =>
+          mint(privateKey, "herdr_orchestrate", { ...orchestrateArgs, parent: "t1", noParent: true })
+        ).toThrow(/parent and noParent are mutually exclusive/);
+        v.verify("herdr_orchestrate", orchestrateArgs, orchestrateCapability);
+        expect(() => mint(privateKey, "herdr_orchestrate", { ...orchestrateArgs, model: "bad model" })).toThrow(
+          /herdr_orchestrate: model/
+        );
+      });
+
+      it("never defaults or rewrites signed arguments", () => {
+        const { privateKey, publicKey } = keys();
+        const delivered = { terminal: "t1" } as Record<string, unknown>;
+        const capability = mint(privateKey, "herdr_read", delivered);
+        const verified = verifier(publicKey).verify("herdr_read", delivered, capability);
+        expect(capability.payload.normalizedArguments).toEqual({ terminal: "t1" });
+        expect(verified.toolName).toBe("herdr_read");
+        expect(verified.invocationHash).toBe(capability.payload.invocationHash);
+        expect(delivered).toEqual({ terminal: "t1" });
+        for (const [value, ok] of [
+          [0, true],
+          [2000, true],
+          [2001, false],
+          [-1, false]
+        ] as const) {
+          const invalidArgs = { terminal: "t1", lines: value };
+          if (ok) {
+            expect(() => mint(privateKey, "herdr_read", invalidArgs)).not.toThrow();
+          } else {
+            expect(() => mint(privateKey, "herdr_read", invalidArgs)).toThrow(/herdr_read: lines/);
+          }
+        }
+      });
     });
   });
 });

@@ -61,13 +61,15 @@ describe("jc-tool-manifest", () => {
       "run_command",
       "start_terminal_session",
       "interact_with_process",
-      "delete_file"
+      "delete_file",
+      "herdr_prompt",
+      "herdr_orchestrate"
     ]);
     for (const entry of jcToolContracts()) {
       expect(entry.requiresApproval, entry.name).toBe(approval.has(entry.name));
     }
     expect(jcToolContracts().filter((entry) => entry.requiresApproval && entry.name !== "privileged_exec").length).toBe(
-      15
+      17
     );
     expect(jcToolContract("privileged_exec")?.description).toContain("admin mode ACS may auto-authorize");
     expect(jcToolContracts().length).toBeGreaterThanOrEqual(30);
@@ -124,6 +126,29 @@ describe("jc-tool-manifest", () => {
     ).toBe(false);
     const ls = jcToolContract("list_directory")!.argsSchema;
     expect(ls.safeParse({ path: "/tmp", depth: JC_FS_LIMITS.maxListDepth + 1 }).success).toBe(false);
+  });
+
+  it("declares the herdr tools as read-only process operations", () => {
+    const names = ["herdr_status", "herdr_terminals", "herdr_read"] as const;
+    for (const name of names) {
+      const tool = jcToolContract(name);
+      expect(tool).toBeDefined();
+      expect(tool!.group).toBe("process");
+      expect(tool!.scopes).toEqual(["process.read"]);
+      expect(tool!.actionKind).toBe("jc.process.read");
+      expect(tool!.risk).toBe("low");
+      expect(tool!.requiresApproval).toBe(false);
+      expect(tool!.pathArguments).toEqual([]);
+      expect(tool!.cliCommands).toEqual([]);
+      expect(JC_SCOPES).toContain(tool!.scopes[0]);
+      expect(JC_ACTION_KINDS).toContain(tool!.actionKind);
+      expect(JC_TOOL_GROUPS).toContain(tool!.group);
+    }
+  });
+
+  it("contains Herdr orchestration working directories before capability issuance", () => {
+    expect(jcToolContract("herdr_orchestrate")!.pathArguments).toEqual(["cwd"]);
+    expect(jcToolContract("herdr_prompt")!.pathArguments).toEqual([]);
   });
 
   it("portable manifest is JSON-safe, sorted, and its hash tracks content", () => {

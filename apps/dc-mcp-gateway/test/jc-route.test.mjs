@@ -86,12 +86,12 @@ async function startGateway(env) {
   return { port, child, exitCode: code, stderr };
 }
 
-async function lane({ acsHandler = allowCapability, jcVariant = 'jc' } = {}) {
+async function lane({ acsHandler = allowCapability, jcVariant = 'jc', jcHandler } = {}) {
   const acs = recorder(acsHandler);
   const dcUp = recorder(() => ({ status: 200, body: { jsonrpc: '2.0', id: 1, result: { lane: 'dc' } } }));
   const jcUp = recorder((req) => (req.path === '/authority'
     ? { status: 200, body: { variant: jcVariant } }
-    : { status: 200, body: { jsonrpc: '2.0', id: 1, result: { lane: 'jc' } } }));
+    : jcHandler?.(req) ?? { status: 200, body: { jsonrpc: '2.0', id: 1, result: { lane: 'jc' } } }));
   const [acsPort, dcPort, jcPort] = [await acs.listen(), await dcUp.listen(), await jcUp.listen()];
   const gw = await startGateway({
     UPSTREAM: `http://127.0.0.1:${dcPort}`,
@@ -111,6 +111,34 @@ const call = (port, path, bearer, body) => fetch(`http://127.0.0.1:${port}${path
   method: 'POST',
   headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
   body: JSON.stringify(body),
+});
+
+test('authenticated public JC discovery preserves all Herdr tools across pages', async () => {
+  const names = ['herdr_status', 'herdr_terminals', 'herdr_read', 'herdr_prompt', 'herdr_orchestrate'];
+  const { gw, jcUp, close } = await lane({
+    jcHandler: (req) => {
+      assert.equal(req.body.method, 'tools/list');
+      const second = req.body.params?.cursor === 'herdr-page-2';
+      return { status: 200, body: { jsonrpc: '2.0', id: req.body.id, result: {
+        tools: (second ? names.slice(3) : names.slice(0, 3)).map((name) => ({ name, inputSchema: { type: 'object' } })),
+        ...(second ? {} : { nextCursor: 'herdr-page-2' }),
+      } } };
+    },
+  });
+  try {
+    const bearer = token(`${ORIGIN}/jc/mcp`, `${ORIGIN}/jc`);
+    const found = [];
+    let cursor;
+    do {
+      const response = await call(gw.port, '/jc/mcp', bearer, { jsonrpc: '2.0', id: found.length + 1, method: 'tools/list', params: cursor ? { cursor } : {} });
+      assert.equal(response.status, 200);
+      const page = (await response.json()).result;
+      found.push(...page.tools.map((tool) => tool.name));
+      cursor = page.nextCursor;
+    } while (cursor);
+    assert.deepEqual(found, names);
+    assert.equal(mcpRequests(jcUp).length, 2);
+  } finally { close(); }
 });
 
 test('jc lane refuses to start without its own ACS bridge credential', async () => {
