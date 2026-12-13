@@ -53,7 +53,32 @@ const isGeminiCallback = (uri) => geminiCallbackAllowed(uri, { enabled: DC2_GEMI
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const CONSENT_PASSPHRASE = process.env.CONSENT_PASSPHRASE || '';
 const SIGNING_KEY = process.env.SIGNING_KEY || ''; // hex
-const GATEWAY_EXECUTION_TOKEN = process.env.GATEWAY_EXECUTION_TOKEN || ''; // optional; enables executor identity attestation
+const GATEWAY_EXECUTION_TOKEN = process.env.GATEWAY_EXECUTION_TOKEN || ''; // optional; enables executor identity attestation on legacy/JC lanes
+const DC2_ATTESTATION_KEY_FILE = process.env.DC2_ATTESTATION_KEY_FILE || '';
+const DC2_ATTESTATION_KEY_ENV = process.env.DC2_ATTESTATION_KEY || '';
+const DC2_REQUIRE_ATTESTATION = process.env.DC2_REQUIRE_ATTESTATION === '1';
+
+function loadDc2AttestationKey() {
+  if (DC2_ATTESTATION_KEY_FILE) {
+    const stat = fs.statSync(DC2_ATTESTATION_KEY_FILE);
+    if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
+      throw new Error('DC2_ATTESTATION_KEY_FILE must be a private regular file (mode 0600)');
+    }
+    const key = fs.readFileSync(DC2_ATTESTATION_KEY_FILE, 'utf8').trim();
+    if (key.length < 32 || key.includes('\n')) {
+      throw new Error('DC2_ATTESTATION_KEY_FILE must contain a single-line key of at least 32 characters');
+    }
+    return key;
+  }
+  return DC2_ATTESTATION_KEY_ENV;
+}
+let DC2_ATTESTATION_KEY = '';
+try {
+  DC2_ATTESTATION_KEY = loadDc2AttestationKey();
+} catch (err) {
+  console.error(`gateway: ${err.message}`);
+  process.exit(1);
+}
 // Token lifetimes are fixed in production. The override exists only for disposable compatibility labs and is honoured
 // only with EDGE_TEST_MODE=1; it is announced loudly at startup so it can never be on by accident.
 const EDGE_TEST_MODE = process.env.EDGE_TEST_MODE === '1';
@@ -84,6 +109,12 @@ if (DC2_ENABLED && (!DC2_API_KEY_FILE || DC2_ALLOWED_REDIRECT_URIS.size === 0 ||
 }
 if (DC2_ENABLED && [RESOURCE, JC_RESOURCE].includes(DC2_RESOURCE)) {
   console.error('gateway: DC2 resource overlaps an existing lane'); process.exit(1);
+}
+if (DC2_ENABLED && DC2_ATTESTATION_KEY && GATEWAY_EXECUTION_TOKEN && DC2_ATTESTATION_KEY === GATEWAY_EXECUTION_TOKEN) {
+  console.error('gateway: DC2_ATTESTATION_KEY must be dedicated and distinct from GATEWAY_EXECUTION_TOKEN'); process.exit(1);
+}
+if (DC2_ENABLED && DC2_REQUIRE_ATTESTATION && DC2_ATTESTATION_KEY.length < 32) {
+  console.error('gateway: DC2_REQUIRE_ATTESTATION=1 requires dedicated DC2_ATTESTATION_KEY or DC2_ATTESTATION_KEY_FILE (>= 32 chars; no fallback to GATEWAY_EXECUTION_TOKEN)'); process.exit(1);
 }
 const NATIVE_RUNTIME_BOOTSTRAP = process.env.ACS_NATIVE_RUNTIME_BOOTSTRAP === '1';
 if (NATIVE_RUNTIME_BOOTSTRAP) enableAcsTiming(); // #375 diagnostics: event-loop delay baseline
@@ -258,9 +289,9 @@ const now = () => Math.floor(Date.now() / 1000);
 // Per-request identity attestation for the executor (bridge): base64url(JSON
 // payload) + '.' + HMAC-SHA256(GATEWAY_EXECUTION_TOKEN, base64url-part).
 // Short-lived (60s), minted fresh on every authorized /mcp request.
-function mintAttestation(payload) {
+function mintAttestation(payload, key = GATEWAY_EXECUTION_TOKEN) {
   const body = b64u(JSON.stringify(payload));
-  const sig = crypto.createHmac('sha256', GATEWAY_EXECUTION_TOKEN).update(body).digest('base64url');
+  const sig = crypto.createHmac('sha256', key).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
 
@@ -686,7 +717,7 @@ function deleteUpstreamSessions(sessionIds) {
 async function handleRevoke(res, body) {
   const p = Object.fromEntries(new URLSearchParams(body.toString('utf8')).entries());
   const { client_id, client_secret, token } = p;
-  const client = client_id ? clients[client_id] : undefined;
+  const client = client_id ? await resolveClient(client_id) : undefined;
   const clientApproved = client && (client.oauth_lane === 'dc2' || DC2_ALLOWED_CLIENT_IDS.has(client_id));
   if (!client || !clientApproved) return jsonError(res, 401, 'invalid_client', 'client authentication failed');
   if (client.token_endpoint_auth_method !== 'none') {
@@ -835,7 +866,7 @@ function proxyMcp(req, res, bodyBuf, auth, target = { base: UPSTREAM, pathname: 
     const lk = k.toLowerCase();
     if (HOP.has(lk)) continue;
     if (lk === 'x-forwarded-host' || lk === 'x-forwarded-proto' || lk === 'forwarded') continue; // never leak origin hints upstream
-    if (lk === 'x-dc-agent' || lk === 'x-dc-client' || lk === 'x-dc-attestation') continue; // never trust client-supplied identity headers
+    if (lk.startsWith('x-dc-')) continue; // strip all client-supplied x-dc-* headers (attestation contract v1)
     headers[k] = v;
   }
   headers['x-forwarded-for'] = 'gateway-authenticated';
@@ -859,7 +890,30 @@ function proxyMcp(req, res, bodyBuf, auth, target = { base: UPSTREAM, pathname: 
     try { headers['x-api-key'] = dc2ApiKey(); }
     catch { return send(res, 503, { error: 'dc2_credential_unavailable' }); }
   }
-  if (GATEWAY_EXECUTION_TOKEN && auth) {
+  if (target.dc2 && auth) {
+    if (DC2_ATTESTATION_KEY) {
+      const iat = now();
+      headers['x-dc-agent'] = String(auth.sub || '');
+      headers['x-dc-client'] = String(auth.client_id || '');
+      // Fresh per-request jti for replay protection in DC2 client-authz.mjs;
+      // bound to audience, principal, MCP session, HTTP method, and body SHA-256.
+      const bodyHash = crypto.createHash('sha256').update(bodyBuf || Buffer.alloc(0)).digest('hex');
+      headers['x-dc-attestation'] = mintAttestation({
+        sub: auth.sub,
+        client_id: auth.client_id,
+        aud: DC2_RESOURCE,
+        session_id: typeof req.headers['mcp-session-id'] === 'string' ? req.headers['mcp-session-id'] : null,
+        method: req.method,
+        body_sha256: bodyHash,
+        jti: crypto.randomUUID(),
+        token_jti: auth.jti,
+        iat,
+        exp: iat + 60,
+      }, DC2_ATTESTATION_KEY);
+    } else if (DC2_REQUIRE_ATTESTATION) {
+      return send(res, 503, { error: 'attestation_unavailable' });
+    }
+  } else if (GATEWAY_EXECUTION_TOKEN && auth) {
     // Trusted transport attribution: attest the authenticated identity to the
     // executor. The bearer token itself is never forwarded (HOP-stripped).
     const iat = now();
@@ -1110,7 +1164,7 @@ const server = http.createServer(async (req, res) => {
     if (JC.enabled && (pathName === '/.well-known/oauth-authorization-server/jc' || pathName === '/jc/.well-known/oauth-authorization-server' || pathName === '/jc/.well-known/openid-configuration')) {
       log('GET', pathName, 200); return send(res, 200, JC_AS_META());
     }
-    if (DC2_ENABLED && (pathName === '/.well-known/oauth-authorization-server/dc2' || pathName === '/dc2/.well-known/oauth-authorization-server')) {
+    if (DC2_ENABLED && (pathName === '/.well-known/oauth-authorization-server/dc2' || pathName === '/dc2/.well-known/oauth-authorization-server' || pathName === '/dc2/.well-known/openid-configuration')) {
       log('GET', pathName, 200); return send(res, 200, DC2_AS_META());
     }
 
@@ -1162,6 +1216,10 @@ const server = http.createServer(async (req, res) => {
       if (!client?.redirect_uris?.some((uri) => dc2ClientAllowed(authResult.payload.client_id, client, uri)))
         return send(res, 403, { error: 'unauthorized_client' });
       const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : null;
+      if (req.method === 'POST' && isToolsCall(body).hasBatchedCall) {
+        log(req.method, '/dc2/mcp', 400, 'dc2 fail-closed: batched_tools_call');
+        return send(res, 400, { error: 'batched_tools_call_rejected' });
+      }
       return proxyMcp(req, res, body, authResult.payload, { base: DC2_UPSTREAM, pathname: '/mcp', dc2: true });
     }
 
