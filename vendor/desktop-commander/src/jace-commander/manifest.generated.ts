@@ -24,7 +24,7 @@ export interface JcManifest {
 
 export const JC_MANIFEST: JcManifest = {
   "version": "acs.jc.v1",
-  "manifestHash": "695e295f714424764fe0c31826b518c45ff1a99b422ac9b73dd197712b84e6ed",
+  "manifestHash": "b0783d46bf6401f712edf6f95c15a18963fc8b63892295800fcf21de6a29e4bc",
   "scopes": [
     "fs.read",
     "fs.write",
@@ -1250,7 +1250,7 @@ export const JC_MANIFEST: JcManifest = {
     },
     {
       "name": "read_process_output",
-      "description": "Read stdout and stderr of a process session you started, from absolute offsets (stream by passing back nextStdoutOffset/nextStderrOffset), optionally waiting for new output.",
+      "description": "Read buffered stdout and stderr for a process or shell session this server started. Pass the returned stdoutNextOffset / stderrNextOffset back as offset / stderrOffset to read only new output. stdoutSkipped reports the UTF-16 code units lost before the retained tail. Offsets and skipped counts are UTF-16 code units of the decoded text, not bytes. waitMs long-polls a running session for new output.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1261,23 +1261,23 @@ export const JC_MANIFEST: JcManifest = {
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Legacy: one offset applied to both streams"
+            "description": "Legacy: absolute stdout cursor"
           },
           "stdoutOffset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Absolute stdout byte offset to read from (streaming cursor)"
+            "description": "Absolute stdout cursor (streaming)"
           },
           "stderrOffset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Absolute stderr byte offset to read from (streaming cursor)"
+            "description": "Absolute stderr cursor (streaming)"
           },
           "waitMs": {
             "type": "integer",
             "minimum": 0,
             "maximum": 60000,
-            "description": "Long-poll: wait up to this long for new output or exit"
+            "description": "Wait up to this long for new output when none is available"
           }
         },
         "required": [
