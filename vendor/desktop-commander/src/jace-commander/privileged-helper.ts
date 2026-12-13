@@ -17,24 +17,24 @@ import {
   MAX_REQUEST_BYTES,
   PrivilegedError,
   executePrivileged,
-  loadPrivilegedConfig,
-} from './privileged-core.js';
+  loadPrivilegedConfig
+} from "./privileged-core.js";
 
 function readStdin(limit: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
-    process.stdin.on('data', (chunk: Buffer) => {
+    process.stdin.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > limit) {
-        reject(new PrivilegedError('PRIVILEGED_REQUEST_INVALID', 'request too large'));
+        reject(new PrivilegedError("PRIVILEGED_REQUEST_INVALID", "request too large"));
         process.stdin.destroy();
         return;
       }
       chunks.push(chunk);
     });
-    process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    process.stdin.on('error', reject);
+    process.stdin.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    process.stdin.on("error", reject);
   });
 }
 
@@ -44,25 +44,27 @@ function emit(result: unknown, exitCode: number): never {
 }
 
 async function main(): Promise<void> {
-  const isRoot = typeof process.geteuid === 'function' && process.geteuid() === 0;
-  if (!isRoot && process.env.JC_PRIVILEGED_ALLOW_NONROOT !== '1') {
-    emit({ ok: false, code: 'PRIVILEGED_NOT_ROOT' }, 2);
+  const isRoot = typeof process.geteuid === "function" && process.geteuid() === 0;
+  if (!isRoot && process.env.JC_PRIVILEGED_ALLOW_NONROOT !== "1") {
+    emit({ ok: false, code: "PRIVILEGED_NOT_ROOT" }, 2);
   }
-  const configPath = isRoot ? DEFAULT_PRIVILEGED_CONFIG_PATH : (process.env.JC_PRIVILEGED_CONFIG ?? DEFAULT_PRIVILEGED_CONFIG_PATH);
+  const configPath = isRoot
+    ? DEFAULT_PRIVILEGED_CONFIG_PATH
+    : (process.env.JC_PRIVILEGED_CONFIG ?? DEFAULT_PRIVILEGED_CONFIG_PATH);
   let config;
   try {
     config = loadPrivilegedConfig(configPath, isRoot);
   } catch (error) {
-    emit({ ok: false, code: error instanceof PrivilegedError ? error.code : 'PRIVILEGED_CONFIG_INVALID' }, 2);
+    emit({ ok: false, code: error instanceof PrivilegedError ? error.code : "PRIVILEGED_CONFIG_INVALID" }, 2);
   }
   let request: unknown;
   try {
     request = JSON.parse(await readStdin(MAX_REQUEST_BYTES));
   } catch {
-    emit({ ok: false, code: 'PRIVILEGED_REQUEST_INVALID' }, 2);
+    emit({ ok: false, code: "PRIVILEGED_REQUEST_INVALID" }, 2);
   }
   const result = await executePrivileged(request, config);
   emit(result, result.ok ? 0 : 2);
 }
 
-main().catch(() => emit({ ok: false, code: 'PRIVILEGED_INTERNAL_ERROR' }, 2));
+main().catch(() => emit({ ok: false, code: "PRIVILEGED_INTERNAL_ERROR" }, 2));

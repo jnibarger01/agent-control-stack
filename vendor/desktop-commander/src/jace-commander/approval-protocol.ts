@@ -31,12 +31,12 @@
  *    (pending, unexpired, same hash and expiry) synchronously after accept()
  *    resolves and before it mutates anything.
  */
-import crypto from 'node:crypto';
-import type { ApprovalRecord } from './approverd.js';
-import { JC_LOCAL_MAX_TTL_MS } from './local-token.js';
+import crypto from "node:crypto";
+import type { ApprovalRecord } from "./approverd.js";
+import { JC_LOCAL_MAX_TTL_MS } from "./local-token.js";
 
 /** Protocol version for the two-step decide_begin / decide_complete flow. */
-export const JC_DECIDE_PROTOCOL_VERSION = 'jc.decide.v2';
+export const JC_DECIDE_PROTOCOL_VERSION = "jc.decide.v2";
 export const JC_DEFAULT_VERIFIER_TIMEOUT_MS = 10_000;
 export const JC_MAX_VERIFIER_TIMEOUT_MS = JC_LOCAL_MAX_TTL_MS;
 const OPERATOR_ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -69,7 +69,7 @@ export interface JcVerifiedPrincipal {
   /** The authenticated principal (for WebAuthn: the operator the credential is registered to). */
   operatorId: string;
   credentialId?: string;
-  assurance: 'webauthn-uv';
+  assurance: "webauthn-uv";
 }
 
 export interface JcHumanVerifier {
@@ -83,16 +83,16 @@ export interface JcAcceptedAssertion {
   challenge: JcApprovalChallenge;
   operatorId: string;
   credentialId?: string;
-  assurance: 'webauthn-uv';
+  assurance: "webauthn-uv";
 }
 
 export type JcHumanAssertionError =
-  | 'JC_APPROVAL_REQUEST_INVALID'
-  | 'JC_APPROVAL_CHALLENGE_LIVE'
-  | 'JC_APPROVAL_UNKNOWN'
-  | 'JC_APPROVAL_DENIED'
-  | 'JC_APPROVAL_VERIFIER_TIMEOUT'
-  | 'JC_APPROVAL_CLOCK';
+  | "JC_APPROVAL_REQUEST_INVALID"
+  | "JC_APPROVAL_CHALLENGE_LIVE"
+  | "JC_APPROVAL_UNKNOWN"
+  | "JC_APPROVAL_DENIED"
+  | "JC_APPROVAL_VERIFIER_TIMEOUT"
+  | "JC_APPROVAL_CLOCK";
 
 export interface JcHumanAssertionGateOptions {
   now?: () => number;
@@ -104,16 +104,16 @@ export interface JcHumanAssertionGateOptions {
 }
 
 function safeEqual(a: unknown, b: string): boolean {
-  if (typeof a !== 'string') return false;
-  const x = Buffer.from(a, 'utf8');
-  const y = Buffer.from(b, 'utf8');
+  if (typeof a !== "string") return false;
+  const x = Buffer.from(a, "utf8");
+  const y = Buffer.from(b, "utf8");
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
 function lengthPrefixed(parts: Array<Buffer | string>): Buffer {
   const chunks: Buffer[] = [];
   for (const part of parts) {
-    const bytes = typeof part === 'string' ? Buffer.from(part, 'utf8') : part;
+    const bytes = typeof part === "string" ? Buffer.from(part, "utf8") : part;
     const len = Buffer.alloc(4);
     len.writeUInt32BE(bytes.length);
     chunks.push(len, bytes);
@@ -127,12 +127,25 @@ function lengthPrefixed(parts: Array<Buffer | string>): Buffer {
  * window. An assertion signed over it cannot be used for any other approval, invocation or attempt.
  */
 export function webauthnChallengeFor(challenge: JcApprovalChallenge): string {
-  const raw = Buffer.from(challenge.challenge, 'base64url');
-  if (raw.length !== 32) throw new Error('JC_APPROVAL_REQUEST_INVALID');
-  return crypto.createHash('sha256').update(lengthPrefixed([
-    'jc.approval.webauthn.v1', raw, challenge.approvalId, challenge.runtimeId, challenge.tool,
-    challenge.invocationHash, challenge.recordExpiresAt, String(challenge.issuedAt), String(challenge.expiresAt),
-  ])).digest().toString('base64url');
+  const raw = Buffer.from(challenge.challenge, "base64url");
+  if (raw.length !== 32) throw new Error("JC_APPROVAL_REQUEST_INVALID");
+  return crypto
+    .createHash("sha256")
+    .update(
+      lengthPrefixed([
+        "jc.approval.webauthn.v1",
+        raw,
+        challenge.approvalId,
+        challenge.runtimeId,
+        challenge.tool,
+        challenge.invocationHash,
+        challenge.recordExpiresAt,
+        String(challenge.issuedAt),
+        String(challenge.expiresAt)
+      ])
+    )
+    .digest()
+    .toString("base64url");
 }
 
 export class JcHumanAssertionGate {
@@ -142,17 +155,26 @@ export class JcHumanAssertionGate {
   private readonly ttlMs: number;
   private readonly verifierTimeoutMs: number;
 
-  constructor(private readonly verifier: JcHumanVerifier, options: JcHumanAssertionGateOptions = {}) {
-    if (!verifier || typeof verifier.verify !== 'function' || (verifier.precheck !== undefined && typeof verifier.precheck !== 'function')) {
-      throw new TypeError('a human verifier with verify() is required');
+  constructor(
+    private readonly verifier: JcHumanVerifier,
+    options: JcHumanAssertionGateOptions = {}
+  ) {
+    if (
+      !verifier ||
+      typeof verifier.verify !== "function" ||
+      (verifier.precheck !== undefined && typeof verifier.precheck !== "function")
+    ) {
+      throw new TypeError("a human verifier with verify() is required");
     }
     this.now = options.now ?? Date.now;
     this.rand = options.randomBytes ?? ((size) => crypto.randomBytes(size));
     const ttl = options.challengeTtlMs ?? JC_LOCAL_MAX_TTL_MS;
-    if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > JC_LOCAL_MAX_TTL_MS) throw new RangeError('challenge ttl must be in [1, 30000] ms');
+    if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > JC_LOCAL_MAX_TTL_MS)
+      throw new RangeError("challenge ttl must be in [1, 30000] ms");
     this.ttlMs = ttl;
     const timeout = options.verifierTimeoutMs ?? JC_DEFAULT_VERIFIER_TIMEOUT_MS;
-    if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > JC_MAX_VERIFIER_TIMEOUT_MS) throw new RangeError('verifier timeout must be in [1, 30000] ms');
+    if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > JC_MAX_VERIFIER_TIMEOUT_MS)
+      throw new RangeError("verifier timeout must be in [1, 30000] ms");
     this.verifierTimeoutMs = timeout;
   }
 
@@ -163,25 +185,42 @@ export class JcHumanAssertionGate {
 
   /** Drops expired challenges (F5). */
   sweep(now = this.now()): void {
-    for (const [id, challenge] of this.challenges) if (now > challenge.expiresAt || now < challenge.issuedAt) this.challenges.delete(id);
+    for (const [id, challenge] of this.challenges)
+      if (now > challenge.expiresAt || now < challenge.issuedAt) this.challenges.delete(id);
   }
 
   /** Issues the challenge for a PENDING, unexpired approverd record. Refuses while one is live (F4). */
-  issue(record: Pick<ApprovalRecord, 'id' | 'runtimeId' | 'tool' | 'invocationHash' | 'status' | 'expiresAt'>): JcApprovalChallenge {
+  issue(
+    record: Pick<ApprovalRecord, "id" | "runtimeId" | "tool" | "invocationHash" | "status" | "expiresAt">
+  ): JcApprovalChallenge {
     const now = this.now();
-    if (!record || record.status !== 'pending' || !record.id || !record.runtimeId || !record.tool || !/^[0-9a-f]{64}$/.test(record.invocationHash ?? '')
-      || typeof record.expiresAt !== 'string' || !(Date.parse(record.expiresAt) > now)) {
-      throw new Error('JC_APPROVAL_REQUEST_INVALID');
+    if (
+      !record ||
+      record.status !== "pending" ||
+      !record.id ||
+      !record.runtimeId ||
+      !record.tool ||
+      !/^[0-9a-f]{64}$/.test(record.invocationHash ?? "") ||
+      typeof record.expiresAt !== "string" ||
+      !(Date.parse(record.expiresAt) > now)
+    ) {
+      throw new Error("JC_APPROVAL_REQUEST_INVALID");
     }
     this.sweep(now);
-    if (this.challenges.has(record.id)) throw new Error('JC_APPROVAL_CHALLENGE_LIVE');
+    if (this.challenges.has(record.id)) throw new Error("JC_APPROVAL_CHALLENGE_LIVE");
     const raw = this.rand(32);
-    if (!Buffer.isBuffer(raw) || raw.length !== 32) throw new Error('JC_APPROVAL_REQUEST_INVALID');
+    if (!Buffer.isBuffer(raw) || raw.length !== 32) throw new Error("JC_APPROVAL_REQUEST_INVALID");
     // Never outlive the record itself.
     const expiresAt = Math.min(now + this.ttlMs, Date.parse(record.expiresAt));
     const challenge: JcApprovalChallenge = {
-      approvalId: record.id, runtimeId: record.runtimeId, tool: record.tool, invocationHash: record.invocationHash,
-      recordExpiresAt: record.expiresAt, challenge: raw.toString('base64url'), issuedAt: now, expiresAt,
+      approvalId: record.id,
+      runtimeId: record.runtimeId,
+      tool: record.tool,
+      invocationHash: record.invocationHash,
+      recordExpiresAt: record.expiresAt,
+      challenge: raw.toString("base64url"),
+      issuedAt: now,
+      expiresAt
     };
     this.challenges.set(record.id, challenge);
     return { ...challenge };
@@ -189,18 +228,21 @@ export class JcHumanAssertionGate {
 
   /** Resolves when the human assertion is accepted; throws a JcHumanAssertionError otherwise. */
   async accept(assertion: JcHumanAssertion): Promise<JcAcceptedAssertion> {
-    const id = assertion && typeof assertion === 'object' && typeof assertion.approvalId === 'string' ? assertion.approvalId : undefined;
+    const id =
+      assertion && typeof assertion === "object" && typeof assertion.approvalId === "string"
+        ? assertion.approvalId
+        : undefined;
     const pending = id === undefined ? undefined : this.challenges.get(id);
-    if (!pending || id === undefined) throw new Error('JC_APPROVAL_UNKNOWN');
+    if (!pending || id === undefined) throw new Error("JC_APPROVAL_UNKNOWN");
     const now = this.now();
     if (now < pending.issuedAt) {
       // #356(b): the clock went backwards; nothing about this window can be trusted.
       this.challenges.delete(id);
-      throw new Error('JC_APPROVAL_CLOCK');
+      throw new Error("JC_APPROVAL_CLOCK");
     }
     if (now > pending.expiresAt) {
       this.challenges.delete(id);
-      throw new Error('JC_APPROVAL_DENIED');
+      throw new Error("JC_APPROVAL_DENIED");
     }
     // Structural checks first; a failure leaves the challenge in place (F4).
     const { issuedAt, expiresAt, operatorId } = assertion;
@@ -210,43 +252,59 @@ export class JcHumanAssertionGate {
     } catch {
       precheck = false;
     }
-    if (!precheck
-      || typeof operatorId !== 'string' || !OPERATOR_ID.test(operatorId)
-      || !safeEqual(assertion.challenge, pending.challenge)
-      || !safeEqual(assertion.invocationHash, pending.invocationHash)
-      || !Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(expiresAt)
-      || issuedAt < pending.issuedAt || issuedAt > now || expiresAt < now || expiresAt - issuedAt > JC_LOCAL_MAX_TTL_MS) {
-      throw new Error('JC_APPROVAL_DENIED');
+    if (
+      !precheck ||
+      typeof operatorId !== "string" ||
+      !OPERATOR_ID.test(operatorId) ||
+      !safeEqual(assertion.challenge, pending.challenge) ||
+      !safeEqual(assertion.invocationHash, pending.invocationHash) ||
+      !Number.isSafeInteger(issuedAt) ||
+      !Number.isSafeInteger(expiresAt) ||
+      issuedAt < pending.issuedAt ||
+      issuedAt > now ||
+      expiresAt < now ||
+      expiresAt - issuedAt > JC_LOCAL_MAX_TTL_MS
+    ) {
+      throw new Error("JC_APPROVAL_DENIED");
     }
     // Consume before awaiting the verifier: a parallel replay finds nothing.
     this.challenges.delete(id);
     const snapshot = { ...pending };
     let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), this.verifierTimeoutMs); });
+    const deadline = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), this.verifierTimeoutMs);
+    });
     let result: unknown;
     try {
-      result = await Promise.race([Promise.resolve().then(() => this.verifier.verify({ ...assertion }, { ...snapshot })), deadline]);
+      result = await Promise.race([
+        Promise.resolve().then(() => this.verifier.verify({ ...assertion }, { ...snapshot })),
+        deadline
+      ]);
     } catch {
       result = false;
     } finally {
       if (timer) clearTimeout(timer);
     }
-    if (result === 'timeout') throw new Error('JC_APPROVAL_VERIFIER_TIMEOUT');
+    if (result === "timeout") throw new Error("JC_APPROVAL_VERIFIER_TIMEOUT");
     const after = this.now();
-    if (after < now) throw new Error('JC_APPROVAL_CLOCK');
-    if (after > snapshot.expiresAt) throw new Error('JC_APPROVAL_DENIED');
-    if (!result || typeof result !== 'object') throw new Error('JC_APPROVAL_DENIED');
+    if (after < now) throw new Error("JC_APPROVAL_CLOCK");
+    if (after > snapshot.expiresAt) throw new Error("JC_APPROVAL_DENIED");
+    if (!result || typeof result !== "object") throw new Error("JC_APPROVAL_DENIED");
     const principal = result as Partial<JcVerifiedPrincipal>;
     // F2: the authenticated principal must be the operator the assertion claims.
-    if (principal.assurance !== 'webauthn-uv' || typeof principal.operatorId !== 'string' || !OPERATOR_ID.test(principal.operatorId)
-      || !safeEqual(principal.operatorId, operatorId)) {
-      throw new Error('JC_APPROVAL_DENIED');
+    if (
+      principal.assurance !== "webauthn-uv" ||
+      typeof principal.operatorId !== "string" ||
+      !OPERATOR_ID.test(principal.operatorId) ||
+      !safeEqual(principal.operatorId, operatorId)
+    ) {
+      throw new Error("JC_APPROVAL_DENIED");
     }
     return {
       challenge: snapshot,
       operatorId: principal.operatorId,
-      ...(typeof principal.credentialId === 'string' ? { credentialId: principal.credentialId } : {}),
-      assurance: 'webauthn-uv',
+      ...(typeof principal.credentialId === "string" ? { credentialId: principal.credentialId } : {}),
+      assurance: "webauthn-uv"
     };
   }
 

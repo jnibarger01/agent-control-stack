@@ -15,15 +15,15 @@
  * no signing code outside tests: any key on this machine that could mint a
  * `process.privileged` capability would be a sudo bypass.
  */
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { strictCanonicalJsonV1 } from '../managed-acs.js';
-import { JC_MANIFEST } from './manifest.generated.js';
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { strictCanonicalJsonV1 } from "../managed-acs.js";
+import { JC_MANIFEST } from "./manifest.generated.js";
 
-export const JC_CAPABILITY_VERSION = 'acs.jc.v1' as const;
-export const JC_AUDIENCE = 'jace-commander' as const;
-export const JC_INVOCATION_DOMAIN = 'acs:jace-commander-invocation:v1';
+export const JC_CAPABILITY_VERSION = "acs.jc.v1" as const;
+export const JC_AUDIENCE = "jace-commander" as const;
+export const JC_INVOCATION_DOMAIN = "acs:jace-commander-invocation:v1";
 
 /**
  * Scope vocabulary and per-tool policy come from the generated copy of the
@@ -51,38 +51,38 @@ export const JC_TOOL_POLICIES: Readonly<Record<string, JcToolPolicy>> = Object.f
   Object.fromEntries(
     JC_MANIFEST.tools.map((tool) => [
       tool.name,
-      Object.freeze({ scopes: Object.freeze([...tool.scopes]), requiresApproval: tool.requiresApproval }),
-    ]),
-  ),
+      Object.freeze({ scopes: Object.freeze([...tool.scopes]), requiresApproval: tool.requiresApproval })
+    ])
+  )
 );
 
 export type JcRejectionCode =
-  | 'JC_CAPABILITY_MISSING'
-  | 'JC_CAPABILITY_MALFORMED'
-  | 'JC_CAPABILITY_EXTRA_FIELD'
-  | 'JC_CAPABILITY_KEY_UNKNOWN'
-  | 'JC_CAPABILITY_SIGNATURE_INVALID'
-  | 'JC_CAPABILITY_VERSION_INVALID'
-  | 'JC_CAPABILITY_ISSUER_INVALID'
-  | 'JC_CAPABILITY_AUDIENCE_INVALID'
-  | 'JC_CAPABILITY_RUNTIME_MISMATCH'
-  | 'JC_CAPABILITY_ID_INVALID'
-  | 'JC_CAPABILITY_TOOL_MISMATCH'
-  | 'JC_CAPABILITY_TOOL_UNKNOWN'
-  | 'JC_CAPABILITY_ARGUMENTS_MISMATCH'
-  | 'JC_CAPABILITY_INVOCATION_HASH_MISMATCH'
-  | 'JC_CAPABILITY_HASH_INVALID'
-  | 'JC_CAPABILITY_SCOPE_MISMATCH'
-  | 'JC_CAPABILITY_APPROVAL_REQUIRED'
-  | 'JC_CAPABILITY_APPROVAL_FORBIDDEN'
-  | 'JC_CAPABILITY_TIME_INVALID'
-  | 'JC_CAPABILITY_NONCE_INVALID'
-  | 'JC_CAPABILITY_NONCE_REPLAY';
+  | "JC_CAPABILITY_MISSING"
+  | "JC_CAPABILITY_MALFORMED"
+  | "JC_CAPABILITY_EXTRA_FIELD"
+  | "JC_CAPABILITY_KEY_UNKNOWN"
+  | "JC_CAPABILITY_SIGNATURE_INVALID"
+  | "JC_CAPABILITY_VERSION_INVALID"
+  | "JC_CAPABILITY_ISSUER_INVALID"
+  | "JC_CAPABILITY_AUDIENCE_INVALID"
+  | "JC_CAPABILITY_RUNTIME_MISMATCH"
+  | "JC_CAPABILITY_ID_INVALID"
+  | "JC_CAPABILITY_TOOL_MISMATCH"
+  | "JC_CAPABILITY_TOOL_UNKNOWN"
+  | "JC_CAPABILITY_ARGUMENTS_MISMATCH"
+  | "JC_CAPABILITY_INVOCATION_HASH_MISMATCH"
+  | "JC_CAPABILITY_HASH_INVALID"
+  | "JC_CAPABILITY_SCOPE_MISMATCH"
+  | "JC_CAPABILITY_APPROVAL_REQUIRED"
+  | "JC_CAPABILITY_APPROVAL_FORBIDDEN"
+  | "JC_CAPABILITY_TIME_INVALID"
+  | "JC_CAPABILITY_NONCE_INVALID"
+  | "JC_CAPABILITY_NONCE_REPLAY";
 
 export class JcAuthorizationError extends Error {
   constructor(public readonly code: JcRejectionCode) {
     super(`Jace Commander authorization rejected (${code})`);
-    this.name = 'JcAuthorizationError';
+    this.name = "JcAuthorizationError";
   }
 }
 
@@ -90,11 +90,26 @@ function reject(code: JcRejectionCode): never {
   throw new JcAuthorizationError(code);
 }
 
-const ENVELOPE_KEYS = Object.freeze(['keyId', 'payload', 'signature']);
+const ENVELOPE_KEYS = Object.freeze(["keyId", "payload", "signature"]);
 const BASE_PAYLOAD_KEYS = Object.freeze([
-  'actionHash', 'attemptId', 'audience', 'expiresAt', 'invocationHash', 'issuedAt', 'issuer',
-  'leaseEpoch', 'leaseId', 'nonce', 'normalizedArguments', 'planHash', 'requestHash',
-  'runtimeId', 'scopes', 'toolName', 'version', 'workItemId',
+  "actionHash",
+  "attemptId",
+  "audience",
+  "expiresAt",
+  "invocationHash",
+  "issuedAt",
+  "issuer",
+  "leaseEpoch",
+  "leaseId",
+  "nonce",
+  "normalizedArguments",
+  "planHash",
+  "requestHash",
+  "runtimeId",
+  "scopes",
+  "toolName",
+  "version",
+  "workItemId"
 ]);
 const ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 const KEY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -106,7 +121,7 @@ export const JC_CLOCK_SKEW_MS = 5_000;
 export const JC_MAX_TTL_MS = 30_000;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object') return false;
+  if (value === null || typeof value !== "object") return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
@@ -114,22 +129,24 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function requireExactKeys(record: Record<string, unknown>, expected: readonly string[]): void {
   const actual = Object.keys(record);
   const allowed = new Set(expected);
-  if (actual.some((key) => !allowed.has(key))) reject('JC_CAPABILITY_EXTRA_FIELD');
-  if (actual.length !== expected.length) reject('JC_CAPABILITY_MALFORMED');
+  if (actual.some((key) => !allowed.has(key))) reject("JC_CAPABILITY_EXTRA_FIELD");
+  if (actual.length !== expected.length) reject("JC_CAPABILITY_MALFORMED");
 }
 
 function decodeB64Url(value: unknown, pattern: RegExp, bytes: number): Buffer | undefined {
-  if (typeof value !== 'string' || !pattern.test(value)) return undefined;
-  const decoded = Buffer.from(value, 'base64url');
-  if (decoded.length !== bytes || decoded.toString('base64url') !== value) return undefined;
+  if (typeof value !== "string" || !pattern.test(value)) return undefined;
+  const decoded = Buffer.from(value, "base64url");
+  if (decoded.length !== bytes || decoded.toString("base64url") !== value) return undefined;
   return decoded;
 }
 
 function validTimestamp(value: unknown): value is string {
-  return typeof value === 'string'
-    && RFC3339_MS.test(value)
-    && Number.isFinite(Date.parse(value))
-    && new Date(Date.parse(value)).toISOString() === value;
+  return (
+    typeof value === "string" &&
+    RFC3339_MS.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(Date.parse(value)).toISOString() === value
+  );
 }
 
 function canonicalEqual(left: unknown, right: unknown): boolean {
@@ -142,7 +159,7 @@ function canonicalEqual(left: unknown, right: unknown): boolean {
 
 export function computeJcInvocationHash(toolName: string, normalizedArguments: Record<string, unknown>): string {
   const canonical = strictCanonicalJsonV1({ toolName, arguments: normalizedArguments });
-  return crypto.createHash('sha256').update(`${JC_INVOCATION_DOMAIN}\n${canonical}`, 'utf8').digest('hex');
+  return crypto.createHash("sha256").update(`${JC_INVOCATION_DOMAIN}\n${canonical}`, "utf8").digest("hex");
 }
 
 /**
@@ -151,7 +168,7 @@ export function computeJcInvocationHash(toolName: string, normalizedArguments: R
  * exact arguments ACS bound.
  */
 export function jcAuthorizationArguments(delivered: unknown): Record<string, unknown> {
-  if (!isPlainObject(delivered)) reject('JC_CAPABILITY_ARGUMENTS_MISMATCH');
+  if (!isPlainObject(delivered)) reject("JC_CAPABILITY_ARGUMENTS_MISMATCH");
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(delivered)) {
     if (value !== undefined) result[key] = value;
@@ -160,16 +177,20 @@ export function jcAuthorizationArguments(delivered: unknown): Record<string, unk
 }
 
 export function loadEd25519PublicKey(encoded: string | undefined): crypto.KeyObject {
-  if (!encoded || !/^[A-Za-z0-9_-]+$/.test(encoded) || Buffer.from(encoded, 'base64url').toString('base64url') !== encoded) {
-    reject('JC_CAPABILITY_KEY_UNKNOWN');
+  if (
+    !encoded ||
+    !/^[A-Za-z0-9_-]+$/.test(encoded) ||
+    Buffer.from(encoded, "base64url").toString("base64url") !== encoded
+  ) {
+    reject("JC_CAPABILITY_KEY_UNKNOWN");
   }
   let key: crypto.KeyObject;
   try {
-    key = crypto.createPublicKey({ key: Buffer.from(encoded, 'base64url'), format: 'der', type: 'spki' });
+    key = crypto.createPublicKey({ key: Buffer.from(encoded, "base64url"), format: "der", type: "spki" });
   } catch {
-    reject('JC_CAPABILITY_KEY_UNKNOWN');
+    reject("JC_CAPABILITY_KEY_UNKNOWN");
   }
-  if (key.asymmetricKeyType !== 'ed25519') reject('JC_CAPABILITY_KEY_UNKNOWN');
+  if (key.asymmetricKeyType !== "ed25519") reject("JC_CAPABILITY_KEY_UNKNOWN");
   return key;
 }
 
@@ -195,12 +216,12 @@ export class FileNonceStore {
   }
 
   reserve(key: string, retainUntil: number, now: number): void {
-    const digest = crypto.createHash('sha256').update(key, 'utf8').digest('hex');
+    const digest = crypto.createHash("sha256").update(key, "utf8").digest("hex");
     try {
       fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       // O_EXCL: an existing file for this digest means the nonce was already
       // reserved (replay). This is the security-critical check and is O(1).
-      const fd = fs.openSync(path.join(this.dir, digest), 'wx', 0o600);
+      const fd = fs.openSync(path.join(this.dir, digest), "wx", 0o600);
       try {
         fs.writeFileSync(fd, String(retainUntil));
         fs.fsyncSync(fd);
@@ -210,7 +231,7 @@ export class FileNonceStore {
     } catch (error) {
       if (error instanceof JcAuthorizationError) throw error;
       // EEXIST is the replay case; every other I/O failure also fails closed.
-      reject('JC_CAPABILITY_NONCE_REPLAY');
+      reject("JC_CAPABILITY_NONCE_REPLAY");
     }
     this.reservationsSinceSweep += 1;
     if (this.reservationsSinceSweep >= FileNonceStore.SWEEP_INTERVAL) {
@@ -232,7 +253,7 @@ export class FileNonceStore {
       const entryPath = path.join(this.dir, entry);
       let expiry: number;
       try {
-        expiry = Number(fs.readFileSync(entryPath, 'utf8'));
+        expiry = Number(fs.readFileSync(entryPath, "utf8"));
       } catch {
         retained += 1; // unreadable entries stay (fail-closed on count)
         continue;
@@ -249,7 +270,7 @@ export class FileNonceStore {
       retained += 1;
     }
     // The cap is a DoS bound, not the replay check; exceeding it fails closed.
-    if (retained >= this.maxEntries) reject('JC_CAPABILITY_NONCE_REPLAY');
+    if (retained >= this.maxEntries) reject("JC_CAPABILITY_NONCE_REPLAY");
   }
 }
 
@@ -286,73 +307,80 @@ export class JcCapabilityVerifier {
 
   constructor(private readonly options: JcVerifierOptions) {
     this.now = options.now ?? Date.now;
-    if (!ID_PATTERN.test(options.runtimeId)) throw new TypeError('runtimeId must match the ACS ID grammar');
+    if (!ID_PATTERN.test(options.runtimeId)) throw new TypeError("runtimeId must match the ACS ID grammar");
   }
 
   /** Verifies `envelope` for exactly (toolName, deliveredArguments); reserves the nonce on success. */
   verify(toolName: string, deliveredArguments: unknown, envelope: unknown): JcAuthorization {
-    if (envelope === undefined) reject('JC_CAPABILITY_MISSING');
-    if (!isPlainObject(envelope)) reject('JC_CAPABILITY_MALFORMED');
+    if (envelope === undefined) reject("JC_CAPABILITY_MISSING");
+    if (!isPlainObject(envelope)) reject("JC_CAPABILITY_MALFORMED");
     requireExactKeys(envelope, ENVELOPE_KEYS);
-    if (typeof envelope.keyId !== 'string' || !KEY_ID_PATTERN.test(envelope.keyId)) reject('JC_CAPABILITY_MALFORMED');
-    if (!this.options.keyId || envelope.keyId !== this.options.keyId) reject('JC_CAPABILITY_KEY_UNKNOWN');
+    if (typeof envelope.keyId !== "string" || !KEY_ID_PATTERN.test(envelope.keyId)) reject("JC_CAPABILITY_MALFORMED");
+    if (!this.options.keyId || envelope.keyId !== this.options.keyId) reject("JC_CAPABILITY_KEY_UNKNOWN");
     const signature = decodeB64Url(envelope.signature, B64URL_64, 64);
-    if (!signature || !isPlainObject(envelope.payload)) reject('JC_CAPABILITY_MALFORMED');
+    if (!signature || !isPlainObject(envelope.payload)) reject("JC_CAPABILITY_MALFORMED");
 
     const payload = envelope.payload;
-    const hasApproval = Object.prototype.hasOwnProperty.call(payload, 'approvalId');
-    requireExactKeys(payload, hasApproval ? [...BASE_PAYLOAD_KEYS, 'approvalId'] : BASE_PAYLOAD_KEYS);
+    const hasApproval = Object.prototype.hasOwnProperty.call(payload, "approvalId");
+    requireExactKeys(payload, hasApproval ? [...BASE_PAYLOAD_KEYS, "approvalId"] : BASE_PAYLOAD_KEYS);
 
     let signedBytes: Buffer;
     try {
-      signedBytes = Buffer.from(strictCanonicalJsonV1(payload), 'utf8');
+      signedBytes = Buffer.from(strictCanonicalJsonV1(payload), "utf8");
     } catch {
-      reject('JC_CAPABILITY_MALFORMED');
+      reject("JC_CAPABILITY_MALFORMED");
     }
     this.publicKey ??= loadEd25519PublicKey(this.options.publicKey);
-    if (!crypto.verify(null, signedBytes, this.publicKey, signature)) reject('JC_CAPABILITY_SIGNATURE_INVALID');
+    if (!crypto.verify(null, signedBytes, this.publicKey, signature)) reject("JC_CAPABILITY_SIGNATURE_INVALID");
 
     // Signature is valid from here on: remaining checks bind it to THIS call.
-    if (payload.version !== JC_CAPABILITY_VERSION) reject('JC_CAPABILITY_VERSION_INVALID');
-    if (payload.issuer !== 'acs') reject('JC_CAPABILITY_ISSUER_INVALID');
-    if (payload.audience !== JC_AUDIENCE) reject('JC_CAPABILITY_AUDIENCE_INVALID');
-    if (payload.runtimeId !== this.options.runtimeId) reject('JC_CAPABILITY_RUNTIME_MISMATCH');
-    for (const field of ['workItemId', 'attemptId', 'leaseId'] as const) {
-      if (typeof payload[field] !== 'string' || !ID_PATTERN.test(payload[field] as string)) reject('JC_CAPABILITY_ID_INVALID');
+    if (payload.version !== JC_CAPABILITY_VERSION) reject("JC_CAPABILITY_VERSION_INVALID");
+    if (payload.issuer !== "acs") reject("JC_CAPABILITY_ISSUER_INVALID");
+    if (payload.audience !== JC_AUDIENCE) reject("JC_CAPABILITY_AUDIENCE_INVALID");
+    if (payload.runtimeId !== this.options.runtimeId) reject("JC_CAPABILITY_RUNTIME_MISMATCH");
+    for (const field of ["workItemId", "attemptId", "leaseId"] as const) {
+      if (typeof payload[field] !== "string" || !ID_PATTERN.test(payload[field] as string))
+        reject("JC_CAPABILITY_ID_INVALID");
     }
-    if (!Number.isSafeInteger(payload.leaseEpoch) || (payload.leaseEpoch as number) < 0) reject('JC_CAPABILITY_ID_INVALID');
-    if (payload.toolName !== toolName) reject('JC_CAPABILITY_TOOL_MISMATCH');
+    if (!Number.isSafeInteger(payload.leaseEpoch) || (payload.leaseEpoch as number) < 0)
+      reject("JC_CAPABILITY_ID_INVALID");
+    if (payload.toolName !== toolName) reject("JC_CAPABILITY_TOOL_MISMATCH");
     const toolPolicy = JC_TOOL_POLICIES[toolName];
-    if (!toolPolicy) reject('JC_CAPABILITY_TOOL_UNKNOWN');
+    if (!toolPolicy) reject("JC_CAPABILITY_TOOL_UNKNOWN");
 
     const bound = jcAuthorizationArguments(deliveredArguments);
     if (!isPlainObject(payload.normalizedArguments) || !canonicalEqual(payload.normalizedArguments, bound)) {
-      reject('JC_CAPABILITY_ARGUMENTS_MISMATCH');
+      reject("JC_CAPABILITY_ARGUMENTS_MISMATCH");
     }
     if (payload.invocationHash !== computeJcInvocationHash(toolName, payload.normalizedArguments)) {
-      reject('JC_CAPABILITY_INVOCATION_HASH_MISMATCH');
+      reject("JC_CAPABILITY_INVOCATION_HASH_MISMATCH");
     }
-    for (const field of ['actionHash', 'requestHash', 'planHash'] as const) {
-      if (typeof payload[field] !== 'string' || !HASH_PATTERN.test(payload[field] as string)) reject('JC_CAPABILITY_HASH_INVALID');
+    for (const field of ["actionHash", "requestHash", "planHash"] as const) {
+      if (typeof payload[field] !== "string" || !HASH_PATTERN.test(payload[field] as string))
+        reject("JC_CAPABILITY_HASH_INVALID");
     }
-    if (!canonicalEqual(payload.scopes, toolPolicy.scopes)) reject('JC_CAPABILITY_SCOPE_MISMATCH');
-    if (toolPolicy.requiresApproval && (!hasApproval || typeof payload.approvalId !== 'string' || !ID_PATTERN.test(payload.approvalId))) {
-      reject('JC_CAPABILITY_APPROVAL_REQUIRED');
+    if (!canonicalEqual(payload.scopes, toolPolicy.scopes)) reject("JC_CAPABILITY_SCOPE_MISMATCH");
+    if (
+      toolPolicy.requiresApproval &&
+      (!hasApproval || typeof payload.approvalId !== "string" || !ID_PATTERN.test(payload.approvalId))
+    ) {
+      reject("JC_CAPABILITY_APPROVAL_REQUIRED");
     }
-    if (!toolPolicy.requiresApproval && hasApproval) reject('JC_CAPABILITY_APPROVAL_FORBIDDEN');
+    if (!toolPolicy.requiresApproval && hasApproval) reject("JC_CAPABILITY_APPROVAL_FORBIDDEN");
 
-    if (!validTimestamp(payload.issuedAt) || !validTimestamp(payload.expiresAt)) reject('JC_CAPABILITY_TIME_INVALID');
+    if (!validTimestamp(payload.issuedAt) || !validTimestamp(payload.expiresAt)) reject("JC_CAPABILITY_TIME_INVALID");
     const issuedAt = Date.parse(payload.issuedAt);
     const expiresAt = Date.parse(payload.expiresAt);
     const now = this.now();
     if (
-      issuedAt > now + JC_CLOCK_SKEW_MS
-      || expiresAt <= now - JC_CLOCK_SKEW_MS
-      || expiresAt <= issuedAt
-      || expiresAt - issuedAt > JC_MAX_TTL_MS
-    ) reject('JC_CAPABILITY_TIME_INVALID');
+      issuedAt > now + JC_CLOCK_SKEW_MS ||
+      expiresAt <= now - JC_CLOCK_SKEW_MS ||
+      expiresAt <= issuedAt ||
+      expiresAt - issuedAt > JC_MAX_TTL_MS
+    )
+      reject("JC_CAPABILITY_TIME_INVALID");
 
-    if (!decodeB64Url(payload.nonce, B64URL_32, 32)) reject('JC_CAPABILITY_NONCE_INVALID');
+    if (!decodeB64Url(payload.nonce, B64URL_32, 32)) reject("JC_CAPABILITY_NONCE_INVALID");
     const nonceKey = `${envelope.keyId}:${payload.nonce}`;
     this.options.nonceStore.reserve(nonceKey, expiresAt + JC_CLOCK_SKEW_MS, now);
 
@@ -372,8 +400,8 @@ export class JcCapabilityVerifier {
       requestHash: payload.requestHash as string,
       planHash: payload.planHash as string,
       // One-way only: raw nonces are never logged or persisted.
-      nonceHash: crypto.createHash('sha256').update(nonceKey, 'utf8').digest('hex'),
-      authorizedAt: new Date(now).toISOString(),
+      nonceHash: crypto.createHash("sha256").update(nonceKey, "utf8").digest("hex"),
+      authorizedAt: new Date(now).toISOString()
     });
   }
 }

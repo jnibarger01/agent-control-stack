@@ -107,9 +107,10 @@ only optional properties were added). Four approval-gated tools are new:
 | `delete_file` | Contained unlink or recursive delete; roots and `.git` refused; CLI `jc rm` |
 
 `write_file` accepts `encoding: base64` for binary content. `read_process_output`
-accepts per-stream byte cursors (`stdoutOffset`/`stderrOffset`) and `waitMs` and
-returns `nextStdoutOffset`/`nextStderrOffset`; the legacy `offset` still applies to
-both streams. `kill_process` returns once the process group is gone
+accepts per-stream cursors (`stdoutOffset`/`stderrOffset`, UTF-16 code units) and
+`waitMs`, and returns `stdoutNextOffset`/`stderrNextOffset` plus `stdoutSkipped`/
+`stderrSkipped` (units lost before the retained tail). The legacy `nextStdoutOffset`
+names remain as deprecated aliases; the legacy `offset` still applies to both streams. `kill_process` returns once the process group is gone
 (`exited: true`). `read_file` parses pdf (unpdf), docx and xlsx (pizzip, JC-owned
 readers; xlsx returns raw cell values without number formatting).
 

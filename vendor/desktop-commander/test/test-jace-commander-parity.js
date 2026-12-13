@@ -106,7 +106,7 @@ await test('managed: privileged_exec without a capability never reaches the help
   assert.equal(helperCalls.length, 1);
 });
 
-await test('standalone: lists exactly the 24 read-only tools', async () => {
+await test('standalone: lists exactly the 25 read-only tools', async () => {
   assert.deepEqual((await standalone.listTools()).tools.map((tool) => tool.name).sort(), [...standaloneAllowed].sort());
 });
 

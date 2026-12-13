@@ -33,7 +33,7 @@ try {
   const timed = await registry.run({command:'sleep 5',cwd:root,timeoutMs:60,waitMs:1500},policy,'alice');
   assert.equal(timed.running, false);
   const stream = await registry.run({command:'printf one; sleep .1; printf two',cwd:root,waitMs:30},policy,'alice');
-  const next = await registry.read({sessionId:stream.sessionId,stdoutOffset:stream.nextStdoutOffset,stderrOffset:0,waitMs:1000},'alice');
+  const next = await registry.read({sessionId:stream.sessionId,stdoutOffset:stream.stdoutNextOffset,stderrOffset:0,waitMs:1000},'alice');
   assert.equal(stream.stdout + next.stdout, 'onetwo');
   console.log('native terminal: shell, stderr, exit, boundaries, environment, PTY, ownership, timeout, streaming PASS');
 } finally { registry.close(); fs.rmSync(root,{recursive:true,force:true}); fs.rmSync(stateDir,{recursive:true,force:true}); }

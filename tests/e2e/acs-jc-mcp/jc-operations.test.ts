@@ -263,7 +263,9 @@ describe.skipIf(!E2E_ENABLED)("E2E JC-2: writes, processes, git, doctor via /jc/
     await unattested.close();
     const direct = new McpHttpClient(url, () => {
       const iat = Math.floor(Date.now() / 1000);
-      const payload = Buffer.from(JSON.stringify({ sub: "operator", client_id: "e2e", jti: "e2e", iat, exp: iat + 60 })).toString("base64url");
+      const payload = Buffer.from(
+        JSON.stringify({ sub: "operator", client_id: "e2e", jti: "e2e", iat, exp: iat + 60 })
+      ).toString("base64url");
       const signature = createHmac("sha256", EXECUTION_TOKEN).update(payload).digest("base64url");
       return { "x-dc-agent": "operator", "x-dc-attestation": `${payload}.${signature}` };
     });
