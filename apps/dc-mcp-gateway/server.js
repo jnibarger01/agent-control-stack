@@ -688,18 +688,41 @@ function verifyDc2AccessForRevocation(token) {
  * mappings are already removed, so access is denied even if this fails. The DC2 key policy is the
  * same one the proxy uses, and nothing is logged.
  */
-function deleteUpstreamSessions(sessionIds) {
+const EMPTY_BODY_SHA256 = crypto.createHash('sha256').update(Buffer.alloc(0)).digest('hex');
+
+function deleteUpstreamSessions(sessions) {
   let key;
   try { key = dc2ApiKey(); } catch { return; }
   // DC2 sessions live on the DC2 upstream, not the legacy lane's upstream.
   const upstream = new URL(DC2_UPSTREAM);
-  for (const sid of sessionIds.slice(0, 32)) {
+  for (const entry of sessions.slice(0, 32)) {
+    const sid = typeof entry === 'string' ? entry : entry.sid;
+    const sub = typeof entry === 'object' && entry ? String(entry.sub || '') : '';
+    const clientId = typeof entry === 'object' && entry ? String(entry.clientId || '') : '';
+    if (!sid) continue;
     try {
+      const headers = { host: upstream.host, 'x-api-key': key, 'mcp-session-id': sid, connection: 'close' };
+      if (DC2_ATTESTATION_KEY && clientId) {
+        const iat = now();
+        headers['x-dc-agent'] = sub;
+        headers['x-dc-client'] = clientId;
+        headers['x-dc-attestation'] = mintAttestation({
+          sub,
+          client_id: clientId,
+          aud: DC2_RESOURCE,
+          session_id: sid,
+          method: 'DELETE',
+          body_sha256: EMPTY_BODY_SHA256,
+          jti: crypto.randomUUID(),
+          iat,
+          exp: iat + 60,
+        }, DC2_ATTESTATION_KEY);
+      }
       const r = http.request({
         protocol: upstream.protocol, hostname: upstream.hostname,
         port: upstream.port || (upstream.protocol === 'https:' ? 443 : 80),
         path: '/mcp', method: 'DELETE',
-        headers: { host: upstream.host, 'x-api-key': key, 'mcp-session-id': sid, connection: 'close' },
+        headers,
         timeout: 2000,
       }, (ur) => ur.resume());
       r.on('error', () => {});
@@ -773,7 +796,11 @@ async function handleRevoke(res, body) {
   const revokedSessions = [];
   for (const [sid, fam] of dc2SessionFamily) {
     if (fam !== family) continue;
-    revokedSessions.push(sid);
+    const owner = dc2Sessions.get(sid);
+    const colon = typeof owner === 'string' ? owner.indexOf(':') : -1;
+    const sub = colon > 0 ? owner.slice(0, colon) : 'owner';
+    const clientId = colon > 0 ? owner.slice(colon + 1) : '';
+    revokedSessions.push({ sid, sub, clientId });
     dc2SessionFamily.delete(sid);
     dc2Sessions.delete(sid);
   }
