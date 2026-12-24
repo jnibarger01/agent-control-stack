@@ -382,7 +382,7 @@ test('integration: a legacy owner-only session is adopted by the first family to
     assert.equal((await call(f2.access_token)).status, 403, 'a second family cannot use the adopted session');
     assert.equal((await revoke(gw, { client_id: a.clientId, client_secret: a.clientSecret, token: f1.refresh_token })).status, 200);
     assert.equal((await call(f1.access_token)).status, 401);
-    assert.equal((await call(f2.access_token)).status, 403, 'the adopted session is gone, family 2 unaffected');
+    assert.equal((await call(f2.access_token)).status, 404, 'the adopted session is gone, family 2 unaffected');
     assert.equal((await mcpCall(gw.base, f2.access_token)).status, 200);
   } finally { await gw.close(); }
 });

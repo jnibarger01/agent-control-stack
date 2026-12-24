@@ -899,7 +899,14 @@ function proxyMcp(req, res, bodyBuf, auth, target = { base: UPSTREAM, pathname: 
   headers['x-forwarded-for'] = 'gateway-authenticated';
   if (target.dc2) {
     const session = req.headers['mcp-session-id'];
+    // Ownership is kept in memory, so a restart forgets every session. 404 is what tells an MCP client to
+    // start a new one; with 403 it retries the dead session for good. An unknown session is never proxied.
+    if (session && !dc2Sessions.has(session)) {
+      log(req.method, '/dc2/mcp', 404, 'session_not_found');
+      return send(res, 404, { error: 'session_not_found' });
+    }
     if (session && dc2Sessions.get(session) !== `${auth.sub}:${auth.client_id}`) {
+      log(req.method, '/dc2/mcp', 403, 'session_owner_mismatch');
       return send(res, 403, { error: 'session_owner_mismatch' });
     }
     // Family isolation with legacy compatibility. A session with a recorded family requires
@@ -909,7 +916,10 @@ function proxyMcp(req, res, bodyBuf, auth, target = { base: UPSTREAM, pathname: 
       const sessionFamily = dc2SessionFamily.get(session);
       const tokenFamily = typeof auth.family === 'string' ? auth.family : null;
       if (sessionFamily !== undefined) {
-        if (tokenFamily === null || tokenFamily !== sessionFamily) return send(res, 403, { error: 'session_family_mismatch' });
+        if (tokenFamily === null || tokenFamily !== sessionFamily) {
+          log(req.method, '/dc2/mcp', 403, 'session_family_mismatch');
+          return send(res, 403, { error: 'session_family_mismatch' });
+        }
       } else if (tokenFamily !== null) {
         dc2SessionFamily.set(session, tokenFamily);
       }

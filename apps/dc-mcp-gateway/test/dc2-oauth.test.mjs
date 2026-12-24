@@ -89,7 +89,7 @@ test('DC2 OAuth lane enforces resource, client, key and session boundaries', asy
     const jcToken = `${head}.${claims}.${crypto.createHmac('sha256', 'k'.repeat(32)).update(`${head}.${claims}`).digest('base64url')}`;
     assert.equal((await mcp(jcToken)).status, 401);
     assert.equal((await mcp(tokens.access_token)).status, 200);
-    assert.equal((await mcp(tokens.access_token, 'unknown-session')).status, 403);
+    assert.equal((await mcp(tokens.access_token, 'unknown-session')).status, 404);
     assert.equal((await mcp(tokens.access_token, 'session-one')).status, 200);
     const otherRegistration = await fetch(`${base}/register?oauth_lane=dc2`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: [redirect] }) });
     const otherClientId = (await otherRegistration.json()).client_id;
