@@ -147,7 +147,7 @@ const oauthEndpoint = (pathname, lane) => {
 
 const oauthMeta = (lane) => ({
   issuer: lane.issuer,
-  authorization_endpoint: oauthEndpoint('/authorize', lane),
+  authorization_endpoint: lane.name === 'dc2' ? new URL('/dc2/authorize', ISSUER).toString() : oauthEndpoint('/authorize', lane),
   token_endpoint: oauthEndpoint('/token', lane),
   registration_endpoint: oauthEndpoint('/register', lane),
   response_types_supported: ['code'],
@@ -429,6 +429,9 @@ async function handleAuthorize(req, res, q, laneHint = null) {
   const lane = laneHint || laneForClientResource(client, q.resource);
   const resource = q.resource || lane?.resource;
   const fail = (code, desc) => {
+    // Only caller-owned constant error labels; never log request parameters.
+    log('GET', '/authorize', 302, `oauth_reject lane=${lane?.name || 'unknown'} code=${code} reason=${desc}`);
+    if (code === 'unsupported_response_type') log('GET', '/authorize', 302, `oauth_response_type present=${Object.hasOwn(q, 'response_type')} empty=${response_type === ''} query_separator_count=${Math.min((req.url.match(/\?/g) || []).length, 9)}`);
     const u = new URL(redirect_uri);
     u.searchParams.set('error', code); u.searchParams.set('error_description', desc);
     if (state) u.searchParams.set('state', state);
@@ -1112,8 +1115,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---- OAuth endpoints ----
-    if (pathName === '/authorize' && req.method === 'GET') {
+    if ((pathName === '/authorize' || (DC2_ENABLED && pathName === '/dc2/authorize')) && req.method === 'GET') {
       const q = parseQuery(req.url);
+      if (pathName === '/dc2/authorize') {
+        if (u.searchParams.getAll('oauth_lane').length > 1 || (q.oauth_lane && q.oauth_lane !== 'dc2')) return jsonError(res, 400, 'invalid_target', 'conflicting OAuth lane');
+        q.oauth_lane = 'dc2';
+      }
       if (q.oauth_lane && !['dc', ...(JC.enabled ? ['jc'] : []), ...(DC2_ENABLED ? ['dc2'] : [])].includes(q.oauth_lane)) return jsonError(res, 400, 'invalid_target', 'unknown OAuth lane');
       const lane = JC.enabled && q.oauth_lane === 'jc' ? JC_OAUTH_LANE : DC2_ENABLED && q.oauth_lane === 'dc2' ? DC2_OAUTH_LANE : null;
       await handleAuthorize(req, res, q, lane); log('GET', '/authorize', res.statusCode); return;
