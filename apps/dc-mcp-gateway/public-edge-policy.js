@@ -61,6 +61,13 @@ export function allowedDc2PublicRoute(method, rawUrl, body = '', dc2Resource) {
     const form = new URLSearchParams(body);
     return unique(form, 'resource') === dc2Resource;
   }
+  if (method === 'GET' && pathname === '/dc2/authorize') {
+    // Discovery advertises /dc2/authorize without oauth_lane. The path itself
+    // selects the DC2 lane; optional lane/resource params must still bind to DC2.
+    if (params.has('oauth_lane') && unique(params, 'oauth_lane') !== 'dc2') return false;
+    if (params.has('resource') && unique(params, 'resource') !== dc2Resource) return false;
+    return true;
+  }
   if (method === 'GET' && pathname === '/authorize' ||
       method === 'POST' && (pathname === '/token' || pathname === '/register' || pathname === '/revoke')) {
     return unique(params, 'oauth_lane') === 'dc2' &&
