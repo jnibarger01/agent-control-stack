@@ -58,6 +58,25 @@ test('DC2-only public policy allows only DC2 discovery, OAuth, revoke, consent, 
   assert.equal(allowDc2('POST', '/authorize/consent', 'resource=' + encodeURIComponent(`${ORIGIN}/jc/mcp`)), false);
 });
 
+test('DC2 public policy allows the advertised GET /dc2/authorize endpoint', () => {
+  const oauthQuery = '?' + new URLSearchParams({
+    response_type: 'code',
+    client_id: 'client-1',
+    redirect_uri: u('chatgpt.com', '/connector_platform_oauth_redirect'),
+    code_challenge: 'a'.repeat(43),
+    code_challenge_method: 'S256',
+    resource: dc2Resource,
+  });
+  assert.equal(allowDc2('GET', '/dc2/authorize'), true, 'advertised path without query must be reachable');
+  assert.equal(allowDc2('GET', '/dc2/authorize' + oauthQuery), true, 'discovery clients omit oauth_lane');
+  assert.equal(allowDc2('GET', '/dc2/authorize?oauth_lane=dc2&resource=' + encodeURIComponent(dc2Resource)), true);
+  assert.equal(allowDc2('POST', '/dc2/authorize' + oauthQuery), false);
+  assert.equal(allowDc2('GET', '/dc2/authorize?oauth_lane=jc&resource=' + encodeURIComponent(dc2Resource)), false);
+  assert.equal(allowDc2('GET', '/dc2/authorize?oauth_lane=dc2&resource=' + encodeURIComponent(`${ORIGIN}/jc/mcp`)), false);
+  assert.equal(allowDc2('GET', '/dc2/authorize?oauth_lane=dc2&oauth_lane=jc'), false);
+  assert.equal(allowDc2('GET', '/dc2/authorize?resource=' + encodeURIComponent(dc2Resource) + '&resource=' + encodeURIComponent(`${ORIGIN}/jc/mcp`)), false);
+});
+
 test('DC2-only public policy denies JC, /mcp, /authority, /jc/ready, /ready, /health, and path traversal', () => {
   for (const p of [
     '/', '/mcp', '/jc/mcp', '/authority', '/jc/ready', '/ready', '/health', '/healthz', '/readyz',
@@ -190,7 +209,9 @@ test('E2E 8011 DC2-only ingress + 8010 OAuth + attestation + anti-spoof + revoke
     try {
       const r = await fetch(`http://127.0.0.1:${gwPort}/healthz`);
       if (r.ok) { ready = true; break; }
-    } catch {}
+    } catch {
+      // Gateway is still starting.
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
   assert.equal(ready, true, 'OAuth gateway did not start');
@@ -438,6 +459,91 @@ test('E2E 8011 DC2-only ingress + 8010 OAuth + attestation + anti-spoof + revoke
     gw.kill('SIGKILL');
     await new Promise((r) => ingress.close(r));
     await new Promise((r) => upstream.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('E2E public ingress follows advertised authorization_endpoint /dc2/authorize', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc2-authorize-ingress-'));
+  const apiKeyFile = path.join(dir, 'api-key');
+  fs.writeFileSync(apiKeyFile, 'dc2-test-api-key-0123456789\n', { mode: 0o600 });
+  const redirect = u('chatgpt.com', '/connector_platform_oauth_redirect');
+
+  const probe = http.createServer();
+  await new Promise((r) => probe.listen(0, '127.0.0.1', r));
+  const gwPort = probe.address().port;
+  await new Promise((r) => probe.close(r));
+
+  const gw = spawn(process.execPath, [new URL('../server.js', import.meta.url).pathname], {
+    env: {
+      PATH: process.env.PATH,
+      GATEWAY_PORT: String(gwPort),
+      DATA_DIR: dir,
+      PUBLIC_ORIGIN: ORIGIN,
+      CONSENT_PASSPHRASE: 'pass-test',
+      SIGNING_KEY: 'k'.repeat(48),
+      DC2_ENABLED: '1',
+      DC2_API_KEY_FILE: apiKeyFile,
+      DC2_ALLOWED_REDIRECT_URIS: redirect,
+      DC2_ATTESTATION_KEY: 'a'.repeat(48),
+      EDGE_TEST_MODE: '1',
+      DC2_TEST_UPSTREAM: 'http://127.0.0.1:9',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let ready = false;
+  for (let i = 0; i < 40; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${gwPort}/healthz`);
+      if (r.ok) { ready = true; break; }
+    } catch {
+      // Gateway is still starting.
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(ready, true, 'OAuth gateway did not start');
+
+  const ingress = createDc2PublicIngress({ upstreamPort: gwPort, dc2Resource });
+  await new Promise((r) => ingress.listen(0, '127.0.0.1', r));
+  const edgeBase = `http://127.0.0.1:${ingress.address().port}`;
+
+  try {
+    const asMeta = await (await fetch(`${edgeBase}/.well-known/oauth-authorization-server/dc2`)).json();
+    const advertised = new URL(asMeta.authorization_endpoint);
+    assert.equal(advertised.pathname, '/dc2/authorize');
+
+    const registered = await fetch(`${edgeBase}/register?oauth_lane=dc2&resource=${encodeURIComponent(dc2Resource)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'discovery-client',
+        redirect_uris: [redirect],
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+      }),
+    });
+    assert.equal(registered.status, 201);
+    const { client_id: clientId } = await registered.json();
+    const challenge = sha256(b64u(crypto.randomBytes(32)));
+    advertised.search = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: redirect,
+      scope: 'mcp offline_access',
+      state: 'st-advertised',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      resource: dc2Resource,
+    }).toString();
+
+    const authPage = await fetch(`${edgeBase}${advertised.pathname}${advertised.search}`);
+    assert.equal(authPage.status, 200, 'advertised /dc2/authorize must pass public ingress');
+    assert.match(await authPage.text(), /action="\/authorize\/consent"/);
+  } finally {
+    gw.kill('SIGKILL');
+    await new Promise((r) => ingress.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

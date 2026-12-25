@@ -230,7 +230,29 @@ const clients = loadJson(clientsFile, {});   // client_id -> {redirect_uris, sco
 const refreshTokens = loadJson(tokensFile, {}); // jti -> {client_id, exp, active, family, redirect_uri}
 // Families revoked through /revoke. Durable, so a restart keeps rejecting their tokens.
 const revokedFamiliesFile = path.join(DATA_DIR, 'revoked-families.json');
-const revokedFamilies = loadJson(revokedFamiliesFile, {}); // family -> {revoked_at, client_id}
+function loadRevokedFamilies(file) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return {};
+    console.error('gateway: revoked-families.json is unreadable; refusing to start');
+    process.exit(1);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    console.error('gateway: revoked-families.json is malformed; refusing to start');
+    process.exit(1);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    console.error('gateway: revoked-families.json is malformed; refusing to start');
+    process.exit(1);
+  }
+  return parsed;
+}
+const revokedFamilies = loadRevokedFamilies(revokedFamiliesFile); // family -> {revoked_at, client_id}
 const cimdCache = new Map();                  // client_id URL -> metadata doc
 
 // ---------------------------------------------------------------------------

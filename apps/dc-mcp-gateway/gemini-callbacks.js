@@ -20,13 +20,21 @@ export const GEMINI_CALLBACK_HOSTS = Object.freeze([
 ]);
 
 const SEGMENT_RE = /^[A-Za-z0-9._~-]+$/;
-const FORBIDDEN_RE = /[?#@%\\\s\u0000-\u001f\u007f]/;
+const FORBIDDEN_RE = /[?#@%\\\s]/;
+
+function hasControlCharacter(raw) {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 /** True only for a canonical Gemini callback URI when the policy is explicitly enabled. */
 export function geminiCallbackAllowed(raw, { enabled = false, hosts = GEMINI_CALLBACK_HOSTS } = {}) {
   if (enabled !== true) return false;
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
-  if (FORBIDDEN_RE.test(raw)) return false;
+  if (FORBIDDEN_RE.test(raw) || hasControlCharacter(raw)) return false;
   let u;
   try { u = new URL(raw); } catch { return false; }
   if (u.protocol !== 'https:') return false;

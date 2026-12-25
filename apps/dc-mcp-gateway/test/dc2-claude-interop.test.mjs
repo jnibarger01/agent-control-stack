@@ -112,7 +112,9 @@ test('real interop: 8011 ingress -> 8010 OAuth gateway -> Claude client-authz.mj
     try {
       const r = await fetch(`http://127.0.0.1:${gwPort}/healthz`);
       if (r.ok) { ready = true; break; }
-    } catch {}
+    } catch {
+      // Gateway is still starting.
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
   assert.equal(ready, true, 'gateway did not start');
