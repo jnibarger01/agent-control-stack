@@ -61,7 +61,7 @@ if [ -e "$release" ]; then
 else
   staging="$(mktemp -d "$PREFIX/.staging-XXXXXX" 2>/dev/null || { mkdir -p "$PREFIX"; mktemp -d "$PREFIX/.staging-XXXXXX"; })"
   trap 'chmod -R u+w "$staging" 2>/dev/null; rm -r -f -- "$staging"' EXIT
-  for entry in package.json dist deploy docs verify README.md; do
+  for entry in package.json dist deploy docs scripts verify README.md; do
     [ -e "$APP/$entry" ] && cp -R "$APP/$entry" "$staging/"
   done
   rm -f "$staging/dist/.tsbuildinfo"

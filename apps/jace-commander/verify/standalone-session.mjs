@@ -14,6 +14,7 @@
  * Every module the server resolves is recorded and must lie inside the release.
  */
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -25,6 +26,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { authorityBody, makeIssuer } from '../test/fixtures/jc-mint.js';
 
 const release = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { JC_MANIFEST } = createRequire(import.meta.url)(path.join(release, 'dist', 'manifest.generated.js'));
 const evidencePath = path.resolve(process.argv[2] ?? path.join(release, 'verify-evidence.json'));
 const work = fs.mkdtempSync(path.join(os.homedir(), '.cache', 'jc-standalone-work-'));
 const stateDir = path.join(work, '.state');
@@ -85,11 +87,12 @@ try {
   await client.connect(transport);
   const server = client.getServerVersion();
 
-  await check('MCP initialize + tools/list over stdio (40 tools)', async () => {
+  await check('MCP initialize + tools/list over stdio matches the release manifest', async () => {
     assert.equal(server?.name, 'jace-commander');
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 40);
-    for (const name of ['run_command', 'start_terminal_session', 'interact_with_process', 'delete_file', 'read_file', 'git_status']) {
+    assert.equal(tools.length, JC_MANIFEST.tools.length);
+    for (const name of ['run_command', 'start_terminal_session', 'interact_with_process', 'delete_file', 'read_file', 'git_status',
+      'herdr_status', 'herdr_terminals', 'herdr_read', 'herdr_prompt', 'herdr_orchestrate']) {
       assert.ok(tools.some((tool) => tool.name === name), name);
     }
   });

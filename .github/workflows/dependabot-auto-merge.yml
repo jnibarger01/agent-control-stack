@@ -1,10 +1,13 @@
 name: Dependabot auto-merge
 
 # Patch/minor dependency bumps only, from the default-branch copy of this file.
-# No checkout, no App or other secrets. Auto-merge is enabled only after the
-# same protection checks as the PR classifier, and bound to the classified head.
+# No App or other secrets; it checks out only the default branch, for the shared
+# policy helpers. Auto-merge is enabled only after the SAME protection evidence
+# as the owner classifier (named app-bound check, test and GitGuardian contexts,
+# plus the Actions-cannot-approve attestation), bound to the classified head.
 # Majors, labelled parked bumps, and any change outside dependency manifests
 # are left for a human.
+
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, labeled, unlabeled]
@@ -16,42 +19,69 @@ permissions:
 jobs:
   dependabot:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    # Gate on the PR author, not the event actor: when a maintainer adds
+    # deps-parked or deps-major, the maintainer is the actor, and that run
+    # must still disable auto-merge.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
     steps:
+      - name: Honour parking labels
+        id: park
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a labels <<< "$PR_LABELS"
+          for label in "${labels[@]}"; do
+            case "$label" in deps-major|deps-parked)
+              gh pr merge --repo "$REPO" --disable-auto "$PR" >/dev/null 2>&1 || true
+              echo "Parked label ($label): human review only." >> "$GITHUB_STEP_SUMMARY"
+              echo "parked=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            esac
+          done
+          echo "parked=false" >> "$GITHUB_OUTPUT"
+
       - name: Fetch Dependabot metadata
+        if: steps.park.outputs.parked != 'true'
         id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Checkout trusted default-branch policy helpers
+        if: steps.park.outputs.parked != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
       - name: Classify and enable auto-merge
+        if: steps.park.outputs.parked != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           ATTESTED_ACTIONS_CANNOT_APPROVE: ${{ vars.ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS }}
         shell: bash
         run: |
           set -euo pipefail
+          source .github/scripts/pr-merge-classifier-policy.sh
 
           block() { echo "BLOCK: $*" >&2; exit 1; }
           summary() { echo "$*" >> "$GITHUB_STEP_SUMMARY"; }
 
-          # Hard blocks: majors and parked bumps are never auto-merged.
+          # Hard block: majors are never auto-merged.
           if [[ "$UPDATE_TYPE" == "version-update:semver-major" ]]; then
-            gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
+            gh pr merge --repo "$REPO" --disable-auto "$PR" >/dev/null 2>&1 || true
             summary "Major update: human review only."; exit 0
           fi
-          IFS=',' read -r -a labels <<< "$PR_LABELS"
-          for label in "${labels[@]}"; do
-            case "$label" in deps-major|deps-parked)
-              gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true
-              summary "Parked label ($label): human review only."; exit 0 ;;
-            esac
-          done
           case "$UPDATE_TYPE" in
             version-update:semver-patch|version-update:semver-minor) ;;
             *) block "unrecognised update type '$UPDATE_TYPE'" ;;
@@ -62,17 +92,18 @@ jobs:
           [[ "$(jq -r '.base.ref' <<<"$pr_json")" == "main" ]] || block "base is not main"
           changed_files="$(jq -r '.changed_files' <<<"$pr_json")"
 
-          # Protection evidence, same requirements as the PR classifier.
+          # Protection evidence: the same named, app-bound contexts the owner
+          # classifier requires. Dependabot has no Free/private fallback: if
+          # rulesets cannot be read, it blocks.
           rules="$(gh api "repos/$REPO/rules/branches/main")" || block "could not read branch rules"
-          for ctx in check test; do
-            jq -e --arg c "$ctx" '[.[] | select(.type=="required_status_checks")
-              | .parameters.required_status_checks[]? | select(.context==$c and .integration_id != null)] | length > 0' \
-              <<<"$rules" >/dev/null || block "required check '$ctx' is not bound to an app on main"
-          done
-          [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] || block "Actions can-approve setting not attested"
+          check_specs="$(jq -c '[.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[]? | {context, app_id:.integration_id}]' <<<"$rules")"
+          prc_required_check_specs_valid "$check_specs" \
+            || block "rulesets do not require the repository-defined CI and security checks"
+          [[ "$ATTESTED_ACTIONS_CANNOT_APPROVE" == "true" ]] \
+            || block "Actions can-approve setting not attested (repo variable ACS_ATTESTED_ACTIONS_CANNOT_APPROVE_PRS)"
 
           # Only dependency manifests may change.
-          MANIFEST_RE='(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$'
+          MANIFEST_RE='(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.toml|Cargo\.lock|go\.mod|go\.sum)$'
           files_tsv="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | [.filename, (.previous_filename // "-")] | @tsv')" \
             || block "could not list changed files"
           rows="$(grep -c . <<<"$files_tsv" || true)"
@@ -80,9 +111,9 @@ jobs:
           while IFS=$'\t' read -r name prev; do
             for p in "$name" "$prev"; do
               [[ -n "$p" && "$p" != "-" ]] || continue
-              grep -Eq "$MANIFEST_RE" <<<"$p" || { gh pr merge --disable-auto "$PR" >/dev/null 2>&1 || true; summary "Non-manifest change ($p): human review only."; exit 0; }
+              grep -Eq "$MANIFEST_RE" <<<"$p" || { gh pr merge --repo "$REPO" --disable-auto "$PR" >/dev/null 2>&1 || true; summary "Non-manifest change ($p): human review only."; exit 0; }
             done
           done <<<"$files_tsv"
 
-          gh pr merge --auto --squash --match-head-commit "$EXPECTED_HEAD" "$PR"
+          gh pr merge --repo "$REPO" --auto --squash --match-head-commit "$EXPECTED_HEAD" "$PR"
           summary "Result: auto-merge enabled for $UPDATE_TYPE on head $EXPECTED_HEAD."

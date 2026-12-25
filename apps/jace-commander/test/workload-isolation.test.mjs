@@ -43,6 +43,9 @@ fs.writeFileSync(path.join(acsCheckout, 'package.json'), JSON.stringify({ name: 
 fs.writeFileSync(path.join(acsCheckout, 'storage', 'local.db'), CANARY);
 
 // The control plane's own environment carries the canary (as the bridge/JC env does).
+// Keep interactive shell startup inside the fixture home; inheriting the host
+// HOME would execute the operator's .bashrc from this isolation test.
+process.env.HOME = home;
 process.env.DC_GATEWAY_EXECUTION_TOKEN = CANARY;
 // A sibling "bridge" process with the canary in its environ, like bridge.js.
 const sibling = spawn('/bin/sleep', ['60'], { env: { PATH: '/usr/bin:/bin', ACS_WORKER_TOKEN: CANARY }, stdio: 'ignore' });

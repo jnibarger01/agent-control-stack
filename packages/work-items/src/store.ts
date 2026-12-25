@@ -867,7 +867,8 @@ export const localAgentEventTypes = [
   "completed",
   "failed",
   "cancelled",
-  "rejected"
+  "rejected",
+  "custom"
 ] as const;
 export type LocalAgentEventType = (typeof localAgentEventTypes)[number];
 
@@ -875,6 +876,7 @@ export interface LocalAgentEventRecord {
   eventType: LocalAgentEventType;
   actor: string;
   agentId: string;
+  name?: string;
   requestId?: string;
   requestHash?: string;
   scope?: string;
@@ -1488,6 +1490,8 @@ export interface WorkItemStore {
   /** Revalidates a cached audit verdict when another database connection may have changed the chain. */
   assertAuditChainIntegrity(): void;
   transition(id: string, status: WorkItemStatus, options?: PrivilegedTransitionOptions): WorkItem;
+  /** Release a running claim only when the worker identity and live lease bearer proof match atomically. */
+  releaseWorkItemClaim(input: { workItemId: string; workerId: string; leaseToken: string }): WorkItem;
   approveWorkItem(id: string, options?: PrivilegedTransitionOptions): WorkItem;
   blockWorkItem(id: string, options?: PrivilegedTransitionOptions): WorkItem;
   unblockWorkItem(id: string, options?: PrivilegedTransitionOptions): WorkItem;
@@ -6284,6 +6288,128 @@ export class SqliteWorkItemStore implements WorkItemStore {
     });
   }
 
+  releaseWorkItemClaim(input: { workItemId: string; workerId: string; leaseToken: string }): WorkItem {
+    if (!input.workItemId.trim()) {
+      throw new ControlStackError("work_item_id_required", "workItemId is required");
+    }
+    if (!input.workerId.trim()) {
+      throw new ControlStackError("actor_required", "workerId is required to release a claim");
+    }
+    if (!input.leaseToken.trim()) {
+      throw new ControlStackError("worker_lease_proof_required", "the active worker lease token is required");
+    }
+
+    return this.write(() => {
+      const row = this.db.prepare(`SELECT * FROM work_items WHERE id = ?`).get(input.workItemId) as unknown as
+        WorkItemRow | undefined;
+      if (!row) throw new ControlStackError("work_item_not_found", `work item not found: ${input.workItemId}`);
+      if (row.status !== "running") {
+        throw new ControlStackError("worker_lease_not_active", "work item does not have a running claim to release");
+      }
+      const attempt = this.db
+        .prepare(`SELECT attempt_id FROM execution_attempts WHERE work_item_id = ? LIMIT 1`)
+        .get(input.workItemId) as { attempt_id: string } | undefined;
+      if (attempt) {
+        throw new ControlStackError(
+          "attempt_authority_required",
+          "attempt-bound work items must be released through the attempt-fenced recovery path"
+        );
+      }
+
+      const activeLeases = this.db
+        .prepare(
+          `SELECT lease_id, worker_id, token_hash, expires_at
+           FROM leases WHERE work_item_id = ? AND status = 'active'`
+        )
+        .all(input.workItemId) as Array<{
+        lease_id: string;
+        worker_id: string;
+        token_hash: string;
+        expires_at: string;
+      }>;
+      if (activeLeases.length !== 1) {
+        throw new ControlStackError("worker_lease_not_active", "work item must have exactly one active worker lease");
+      }
+      const lease = activeLeases[0]!;
+      if (row.worker_id !== input.workerId || lease.worker_id !== input.workerId) {
+        throw new ControlStackError("worker_lease_actor_mismatch", "worker does not own the active lease");
+      }
+      if (
+        !isStoredLeaseHash(row.lease_token_hash) ||
+        !isStoredLeaseHash(lease.token_hash) ||
+        row.lease_token_hash !== lease.token_hash
+      ) {
+        throw new ControlStackError("worker_lease_stale", "work item and active lease bindings do not match");
+      }
+
+      const expectedHash = hashLeaseToken(input.workItemId, input.workerId, input.leaseToken);
+      if (lease.token_hash !== expectedHash) {
+        throw new ControlStackError(
+          "worker_lease_token_mismatch",
+          "worker lease token does not match the active lease"
+        );
+      }
+
+      const leaseExpiresAt = Date.parse(lease.expires_at);
+      const workItemExpiresAt = Date.parse(row.lease_expires_at ?? "");
+      if (!Number.isFinite(leaseExpiresAt) || leaseExpiresAt !== workItemExpiresAt) {
+        throw new ControlStackError("worker_lease_stale", "active lease expiry does not match the running work item");
+      }
+      const nowIso = new Date().toISOString();
+      if (leaseExpiresAt <= Date.parse(nowIso)) {
+        throw new ControlStackError("worker_lease_expired", "expired worker leases cannot be released");
+      }
+
+      // This is a dedicated lease-holder transition, not a generic state-machine
+      // transition: the active row, owner, token hash, and expiry were all checked
+      // inside the same BEGIN IMMEDIATE transaction before the claim is cleared.
+      const current = rowToWorkItem(row);
+      const updated = workItemSchema.parse({ ...current, status: "pending_policy", updatedAt: nowIso });
+      const updatedWorkItem = this.db
+        .prepare(
+          `UPDATE work_items
+           SET status = ?, updated_at = ?, lease_expires_at = NULL, lease_token_hash = NULL
+           WHERE id = ? AND status = 'running' AND worker_id = ? AND lease_token_hash = ?
+             AND lease_expires_at = ? AND lease_expires_at > ?`
+        )
+        .run(
+          updated.status,
+          updated.updatedAt,
+          input.workItemId,
+          input.workerId,
+          expectedHash,
+          row.lease_expires_at,
+          nowIso
+        );
+      if (updatedWorkItem.changes !== 1) {
+        throw new ControlStackError("worker_lease_stale", "work item lease changed while releasing");
+      }
+      const updatedLease = this.db
+        .prepare(
+          `UPDATE leases SET status = 'revoked', closed_at = ?
+           WHERE lease_id = ? AND work_item_id = ? AND status = 'active' AND worker_id = ?
+             AND token_hash = ? AND expires_at = ? AND expires_at > ?`
+        )
+        .run(nowIso, lease.lease_id, input.workItemId, input.workerId, expectedHash, lease.expires_at, nowIso);
+      if (updatedLease.changes !== 1) {
+        throw new ControlStackError("worker_lease_stale", "active lease changed while releasing");
+      }
+
+      const event = this.appendAuditEvent(
+        workItemStatusEvent(
+          updated,
+          { workerId: input.workerId, leaseId: lease.lease_id, releaseReason: "worker_release" },
+          { "actor.id": input.workerId, "worker.id": input.workerId, "lease.id": lease.lease_id }
+        )
+      );
+      this.enqueueWorkItemTransitionTraceNonBlocking(current, updated, {
+        actorId: input.workerId,
+        eventBody: { workerId: input.workerId, leaseId: lease.lease_id, releaseReason: "worker_release" }
+      });
+      return { value: updated, events: [event] };
+    });
+  }
+
   approveWorkItem(id: string, options?: PrivilegedTransitionOptions): WorkItem {
     requirePrivilegedTransition(options, "approve");
     return this.transitionWithEvent(id, "approved", { actorId: options?.actorId });
@@ -6926,6 +7052,13 @@ export class SqliteWorkItemStore implements WorkItemStore {
         "local_agent.actor": requiredString(input.actor, "actor"),
         "local_agent.event_type": input.eventType
       };
+      if (input.eventType === "custom") {
+        const name = requiredString(input.name ?? "", "name");
+        if (name.length > 128) {
+          throw new ControlStackError("invalid_agent_registration", "name must be at most 128 characters");
+        }
+        attributes["local_agent.event_name"] = name;
+      }
       if (input.requestId) attributes["local_agent.request_id"] = input.requestId;
       if (input.requestHash) attributes["local_agent.request_hash"] = input.requestHash;
       if (input.scope) attributes["local_agent.scope"] = input.scope;

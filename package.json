@@ -97,6 +97,7 @@
     "fast-uri": "3.1.9",
     "fastify": "5.12.8",
     "source-map-js": "1.2.2",
-    "tinypool": "2.1.2"
+    "tinypool": "2.1.2",
+    "cross-spawn": "7.1.2"
   }
 }

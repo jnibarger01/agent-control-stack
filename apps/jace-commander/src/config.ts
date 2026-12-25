@@ -57,6 +57,8 @@ export interface JcConfig {
   mirrorMaxPending: number;
   /** JC_GATEWAY_META_TRUSTED=1 (set only by the OAuth bridge): `_meta.gateway` is bridge-stamped, not client-written. */
   gatewayMetaTrusted: boolean;
+  /** Sole OAuth subject allowed to use this OS user's Herdr Core session. */
+  herdrOwnerSubject: string | undefined;
   /** Raw workload-sandbox settings (sandbox.ts builds the policy with the preset). */
   sandboxEnv: Readonly<Record<string, string | undefined>>;
   /** Read-scoped ACS credential for the live authority check (non-enumerable: never serialized). */
@@ -130,6 +132,7 @@ export function loadJcConfig(env: NodeJS.ProcessEnv = process.env): JcConfig {
     mirrorUrl: env.JC_ACS_MIRROR_URL ? httpUrl(env.JC_ACS_MIRROR_URL, 'JC_ACS_MIRROR_URL') : undefined,
     mirrorIntervalMs: boundedInt(env.JC_ACS_MIRROR_INTERVAL_MS, 5000, 100, 3_600_000, 'JC_ACS_MIRROR_INTERVAL_MS'),
     gatewayMetaTrusted: env.JC_GATEWAY_META_TRUSTED === '1',
+    herdrOwnerSubject: env.JC_HERDR_OWNER_SUBJECT || undefined,
     sandboxEnv: Object.freeze(Object.fromEntries([
       'JC_WORKLOAD_ISOLATION', 'JC_WORKLOAD_NETWORK', 'JC_SANDBOX_HIDE', 'JC_SANDBOX_READONLY',
       'JC_SANDBOX_WRITABLE', 'JC_BWRAP_PATH', 'JC_ALLOW_UNISOLATED_WORKLOADS', 'XDG_RUNTIME_DIR',

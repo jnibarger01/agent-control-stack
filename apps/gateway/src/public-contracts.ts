@@ -355,7 +355,9 @@ export const mcpToolNames = [
   advisorToolName,
   ...dashboardToolNames,
   ...portfolioToolNames,
-  directAgentToolName
+  directAgentToolName,
+  "kill_switch.engage" as const,
+  "kill_switch.release" as const
 ] as const;
 export type McpToolName = (typeof mcpToolNames)[number];
 export const remoteMcpToolNames = [
@@ -389,6 +391,98 @@ export const gatewayMcpInputSchemas = {
   reject_work_item: reasonSchema,
   cancel_work_item: reasonSchema,
   explain_policy: explainPolicyInputSchema,
+  "policy.evaluate": createWorkItemSchema.extend({ dry_run: z.literal(true) }).strict(),
+  "trace.query": z
+    .object({
+      workItemId: z.string().min(1).optional(),
+      agentId: z.string().min(1).optional(),
+      name: z.string().min(1).optional(),
+      afterSequence: z.number().int().min(0).optional(),
+      beforeSequence: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(500).optional()
+    })
+    .strict(),
+  "work_item.get_with_history": z
+    .object({ id: z.string().min(1), eventLimit: z.number().int().min(0).max(500).optional() })
+    .strict(),
+  "approval.list_pending": z.object({ olderThanMinutes: z.number().int().min(0).optional() }).strict(),
+  "heartbeat.status": z.object({}).strict(),
+  "envelope.validate": createWorkItemSchema,
+  "envelope.diff": z.object({ id: z.string().min(1), expectedHash: z.string().min(1) }).strict(),
+  "audit.export": z.object({ verify: z.boolean().optional() }).strict(),
+  "redaction.scan": z
+    .object({ text: z.string().max(100_000), context: z.record(z.string(), z.unknown()).optional() })
+    .strict(),
+  "receipt.verify": z.object({}).strict(),
+  "kill_switch.engage": z.object({ reason: z.string().min(1) }).strict(),
+  "kill_switch.release": z.object({ reason: z.string().min(1) }).strict(),
+  "work_item.claim": z
+    .object({
+      id: z.string().min(1),
+      workerId: z.string().min(1),
+      expectedActionHash: z.string().min(1),
+      leaseMs: z.number().int().positive().optional()
+    })
+    .strict(),
+  "work_item.release": z
+    .object({
+      id: z.string().min(1),
+      workerId: z.string().min(1),
+      leaseToken: z.string().min(1)
+    })
+    .strict(),
+  "actor.register": z
+    .object({
+      id: z.string().min(1),
+      actorType: z.enum(["HUMAN", "SYSTEM", "AGENT", "SERVICE"]),
+      displayName: z.string().min(1),
+      externalRef: z.string().optional(),
+      registeredByActorId: z.string().optional()
+    })
+    .strict(),
+  "actor.revoke": z
+    .object({
+      id: z.string().min(1),
+      actorId: z.string().min(1)
+    })
+    .strict(),
+  "capability.grant": z
+    .object({
+      agentId: z.string().min(1),
+      capabilities: z.array(
+        z.object({
+          name: z.string().min(1),
+          description: z.string().optional(),
+          inputSchema: z.record(z.string(), z.unknown()).optional()
+        })
+      ),
+      actorId: z.string().min(1)
+    })
+    .strict(),
+  "capability.revoke": z
+    .object({
+      agentId: z.string().min(1),
+      capabilityNames: z.array(z.string().min(1)),
+      actorId: z.string().min(1)
+    })
+    .strict(),
+  "trace.emit": z
+    .object({
+      name: z.string().min(1).max(128),
+      workItemId: z.string().optional(),
+      actor: z.string().min(1),
+      agentId: z.string().min(1),
+      requestId: z.string().optional(),
+      requestHash: z.string().optional(),
+      scope: z.string().optional(),
+      target: z.string().optional(),
+      outcome: z.string().optional(),
+      reason: z.string().optional(),
+      outputBytes: z.number().int().nonnegative().optional(),
+      exitCode: z.number().int().nullable().optional(),
+      attributes: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional()
+    })
+    .strict(),
   open_acs_dashboard: z.object({}),
   get_execution_detail: idSchema,
   "portfolio.get_summary": z.object({}).strict(),
@@ -411,6 +505,16 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
     case "get_work_item":
     case "list_work_items":
     case "explain_policy":
+    case "policy.evaluate":
+    case "trace.query":
+    case "work_item.get_with_history":
+    case "approval.list_pending":
+    case "heartbeat.status":
+    case "envelope.validate":
+    case "envelope.diff":
+    case "audit.export":
+    case "redaction.scan":
+    case "receipt.verify":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -426,6 +530,16 @@ export function mcpRequiredScopes(name: McpToolName): McpScope[] {
     case "reject_work_item":
     case "cancel_work_item":
       return ["acs:work:approve"];
+    case "kill_switch.engage":
+    case "kill_switch.release":
+    case "work_item.claim":
+    case "work_item.release":
+    case "actor.register":
+    case "actor.revoke":
+    case "capability.grant":
+    case "capability.revoke":
+    case "trace.emit":
+      return ["acs:work:approve"];
   }
 }
 
@@ -435,6 +549,16 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
     case "get_work_item":
     case "list_work_items":
     case "explain_policy":
+    case "policy.evaluate":
+    case "trace.query":
+    case "work_item.get_with_history":
+    case "approval.list_pending":
+    case "heartbeat.status":
+    case "envelope.validate":
+    case "envelope.diff":
+    case "audit.export":
+    case "redaction.scan":
+    case "receipt.verify":
     case "open_acs_dashboard":
     case "get_execution_detail":
     case "portfolio.get_summary":
@@ -445,6 +569,16 @@ export function mcpToolAnnotations(name: McpToolName): Record<string, boolean> {
     case "portfolio.list_pending_work":
     case "portfolio.list_recent_progress":
       return { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+    case "kill_switch.engage":
+    case "kill_switch.release":
+    case "work_item.claim":
+    case "work_item.release":
+    case "actor.register":
+    case "actor.revoke":
+    case "capability.grant":
+    case "capability.revoke":
+    case "trace.emit":
+      return { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
     case "cancel_work_item":
     case "reject_work_item":
       return { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
@@ -482,6 +616,44 @@ export function mcpToolDescription(name: McpToolName): string {
       return "Cancel a work item through the work-item state machine.";
     case "explain_policy":
       return "Read-only policy explain for a candidate action: decision, matched rule ids, and action hash. Does not execute or record.";
+    case "policy.evaluate":
+      return "Dry-run policy and contract admission for a proposed work item. Returns reason codes without persisting state or creating approval.";
+    case "trace.query":
+      return "Query the hash-chained audit event log. Filter by work item, actor, event name, or sequence range. Read-only; no events are created.";
+    case "work_item.get_with_history":
+      return "Read one work item by id together with its audit event history (transitions, policy decisions, approvals). Read-only.";
+    case "approval.list_pending":
+      return "List work items awaiting approval, sorted by age. Optionally filter to items older than N minutes. Read-only.";
+    case "heartbeat.status":
+      return "List agents whose heartbeat status is OFFLINE, ERROR, or UNKNOWN. These agents should be treated as unavailable. Read-only.";
+    case "envelope.validate":
+      return "Validate a work-item envelope against the schema and compute its execution action hash. Does not create a work item. Read-only.";
+    case "envelope.diff":
+      return "Compare a work item's current action hash against an expected hash. Reports whether the envelope changed after review and which fields differ. Read-only.";
+    case "audit.export":
+      return "Export the hash-chained audit log as self-verifying JSONL. Optionally verify chain integrity before export. Read-only.";
+    case "redaction.scan":
+      return "Scan text for secrets and PII. Returns redacted output and a count of sensitive values found. Read-only.";
+    case "receipt.verify":
+      return "Verify the hash-chained audit log integrity. Returns verification status and any detected anomalies. Read-only.";
+    case "kill_switch.engage":
+      return "Engage the emergency kill switch: halts all dispatch and gateway traffic immediately. Unconditional, fail-closed. Requires approval scope.";
+    case "kill_switch.release":
+      return "Release the kill switch: resumes normal dispatch and gateway operation. Requires approval scope.";
+    case "work_item.claim":
+      return "Claim an approved work item with a fencing token. Verifies the expected action hash to prevent TOCTOU. Returns lease token and fencing epoch.";
+    case "work_item.release":
+      return "Release a work item claim using the lease token. Returns the work item to pending_policy for re-claiming.";
+    case "actor.register":
+      return "Register a new actor in the registry. Requires approval scope.";
+    case "actor.revoke":
+      return "Revoke an actor by setting its registry agent to OFFLINE. Requires approval scope.";
+    case "capability.grant":
+      return "Grant capabilities to a registered agent. Replaces the agent's full capability set. Requires approval scope.";
+    case "capability.revoke":
+      return "Revoke specific capabilities from a registered agent by name. Requires approval scope.";
+    case "trace.emit":
+      return "Write a custom audit event to the hash-chained log. Accepts arbitrary event fields for tracing and debugging. Requires approval scope.";
     case "portfolio.get_summary":
       return "Read the Visualizer GitHub portfolio summary. This never mutates GitHub.";
     case "portfolio.list_repositories":

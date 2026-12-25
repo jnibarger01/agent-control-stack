@@ -787,6 +787,83 @@ const TOOL_ROWS: Readonly<Record<JcToolName, ToolRow>> = {
     "low",
     false,
     "read-only; tokens are omitted"
+  ),
+  herdr_status: row(
+    "Report herdr-core reachability, version, and live terminal count.",
+    { type: "object", properties: {}, additionalProperties: false },
+    ["process.read"],
+    "jc.process.read",
+    "low",
+    false,
+    "read-only status from the local herdr-core CLI"
+  ),
+  herdr_terminals: row(
+    "List live herdr-core terminals, optionally including all terminals.",
+    { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false },
+    ["process.read"],
+    "jc.process.read",
+    "low",
+    false,
+    "read-only terminal inventory from the local herdr-core CLI"
+  ),
+  herdr_read: row(
+    "Read bounded screen and history output from one herdr-core terminal.",
+    {
+      type: "object",
+      properties: {
+        terminal: str("Terminal address or machine/terminal address"),
+        lines: { type: "integer", minimum: 0, maximum: 2000, default: 100 }
+      },
+      required: ["terminal"],
+      additionalProperties: false
+    },
+    ["process.read"],
+    "jc.process.read",
+    "low",
+    false,
+    "read-only bounded terminal output"
+  ),
+  herdr_prompt: row(
+    "Send a prompt to one herdr-core agent terminal and press Enter; optionally wait for that turn. This mutates a live session.",
+    {
+      type: "object",
+      properties: {
+        terminal: str("Terminal address or machine/terminal address"),
+        text: { type: "string", minLength: 1, maxLength: 8000, description: "Prompt text pasted to the terminal" },
+        wait: { type: "boolean", description: "Wait for the turn this prompt starts" },
+        timeoutMs: { type: "integer", minimum: 1000, maximum: 600000, description: "Wait timeout in milliseconds" }
+      },
+      required: ["terminal", "text"],
+      additionalProperties: false
+    },
+    ["process.exec"],
+    "jc.process.exec",
+    "medium",
+    true,
+    "delivers input to a live agent terminal; approval required in strict mode"
+  ),
+  herdr_orchestrate: row(
+    "Start a bounded coding-agent terminal through herdr-core with a task prompt. This creates a persistent process.",
+    {
+      type: "object",
+      properties: {
+        task: { type: "string", minLength: 1, maxLength: 8000, description: "Task prompt handed to the agent" },
+        agent: { type: "string", enum: ["claude", "codex", "gemini", "opencode", "hermes", "pi"], description: "Allowlisted coding agent" },
+        model: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$", description: "Model id passed to the selected agent as --model" },
+        name: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,31}$", description: "Unique live terminal name" },
+        cwd: str("Absolute working directory"),
+        parent: str("Parent terminal address"),
+        noParent: { type: "boolean", description: "Start without a parent terminal" },
+        outliveParent: { type: "boolean", description: "Keep running after the parent exits" }
+      },
+      required: ["task", "cwd"],
+      additionalProperties: false
+    },
+    ["process.exec"],
+    "jc.process.exec",
+    "medium",
+    true,
+    "starts a new agent terminal; approval required in strict mode"
   )
 };
 
@@ -845,7 +922,12 @@ const TOOL_SURFACE: Readonly<Record<JcToolName, SurfaceRow>> = {
   git_push: surface("git", ["repo"], ["git push"]),
   jc_doctor: surface("system", [], ["doctor"]),
   ping: surface("system", [], ["ping"]),
-  get_config: surface("system", [], ["config"])
+  get_config: surface("system", [], ["config"]),
+  herdr_status: surface("process", [], []),
+  herdr_terminals: surface("process", [], []),
+  herdr_read: surface("process", [], []),
+  herdr_prompt: surface("process", [], []),
+  herdr_orchestrate: surface("process", ["cwd"], [])
 };
 
 function deepFreezeJson<T>(value: T): T {

@@ -27,6 +27,8 @@ Schema cannot express.
 
 ## Two tool surfaces
 
+The authenticated gateway additionally exposes `policy.evaluate` as a **dry-run-only** preview of a proposed work item. It requires `acs:work:read`, accepts the same candidate fields as `create_work_item` plus mandatory `dry_run: true`, and binds the requester to the authenticated MCP actor. It runs contract admission and current Layer 2 policy without persisting a work item, approval, or policy event. Its decisions do not grant authority to execute or predict later policy changes; submit the actual work item through `create_work_item` when ready.
+
 There is no single tool catalog. Two independent MCP servers exist, with different transports, different tool names, and different backing state:
 
 |              | Local stdio MCP                                                                             | Gateway MCP                                                                                                                                                                                                  |

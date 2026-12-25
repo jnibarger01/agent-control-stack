@@ -40,6 +40,11 @@ export class ShutdownController {
     return true;
   }
 
+  /** Reset the shutdown state. For kill-switch release only. */
+  reset(): void {
+    this.shuttingDown = false;
+  }
+
   assertAcceptingClaims(): void {
     if (this.shuttingDown) {
       throw new ControlStackError(GATEWAY_SHUTTING_DOWN_CODE, "gateway is shutting down; new claims are not accepted");

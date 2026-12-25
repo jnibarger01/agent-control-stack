@@ -52,6 +52,8 @@ export interface SandboxRun {
   /** Per-call writable/ro/bind-back additions (git: the ssh agent socket, known_hosts). */
   readonly bindBack?: readonly string[];
   readonly roBindBack?: readonly string[];
+  /** Expose one checked host socket inside private /tmp, never under a masked host runtime directory. */
+  readonly privateSocket?: { readonly source: string; readonly target: string };
   /** Overrides the policy network for this run (git fetch/push need the network). */
   readonly network?: WorkloadNetwork;
   /** bubblewrap writes {"child-pid": N} (the sandbox PID-namespace init) to this fd. */
@@ -243,6 +245,14 @@ export function sandboxArgv(policy: SandboxPolicy, argv: readonly string[], cwd:
   // Per-call re-exposures (git's ssh agent socket, known_hosts) come last.
   for (const entry of run.bindBack ?? []) once('rw', entry, 'any');
   for (const entry of run.roBindBack ?? []) once('ro', entry, 'any');
+  if (run.privateSocket) {
+    const { source, target } = run.privateSocket;
+    const stat = fs.lstatSync(source);
+    if (!stat.isSocket() || !/^\/tmp\/herdr-core\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.sock$/u.test(target)) {
+      throw new Error('invalid private socket mount');
+    }
+    args.push('--dir', '/tmp/herdr-core', '--ro-bind', source, target);
+  }
   args.push('--chdir', cwd, '--', ...argv);
   return [policy.bwrapPath, ...args];
 }
